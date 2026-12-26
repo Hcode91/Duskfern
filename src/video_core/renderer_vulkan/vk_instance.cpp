@@ -585,6 +585,31 @@ bool Instance::CreateDevice() {
 
     VULKAN_HPP_DEFAULT_DISPATCHER.init(*device);
 
+    // Some forwarding drivers (Vortek on Android) report an extension but return no entry point
+    // for its commands. Fall back to the static paths instead of calling through null.
+    if (vertex_input_dynamic_state && !VULKAN_HPP_DEFAULT_DISPATCHER.vkCmdSetVertexInputEXT) {
+        LOG_WARNING(Render_Vulkan,
+                    "vkCmdSetVertexInputEXT missing; disabling vertex input dynamic state");
+        vertex_input_dynamic_state = false;
+    }
+    if (dynamic_state_3 && dynamic_state_3_features.extendedDynamicState3ColorWriteMask &&
+        !VULKAN_HPP_DEFAULT_DISPATCHER.vkCmdSetColorWriteMaskEXT) {
+        LOG_WARNING(Render_Vulkan,
+                    "vkCmdSetColorWriteMaskEXT missing; disabling dynamic color write mask");
+        dynamic_state_3_features.extendedDynamicState3ColorWriteMask = false;
+    }
+    if (attachment_feedback_loop &&
+        !VULKAN_HPP_DEFAULT_DISPATCHER.vkCmdSetAttachmentFeedbackLoopEnableEXT) {
+        LOG_WARNING(Render_Vulkan, "vkCmdSetAttachmentFeedbackLoopEnableEXT missing; disabling "
+                                   "attachment feedback loop layouts");
+        attachment_feedback_loop = false;
+    }
+    if (push_descriptor && !VULKAN_HPP_DEFAULT_DISPATCHER.vkCmdPushDescriptorSetKHR) {
+        LOG_WARNING(Render_Vulkan, "vkCmdPushDescriptorSetKHR missing; disabling push descriptors");
+        push_descriptor = false;
+        push_descriptor_props.maxPushDescriptors = 0;
+    }
+
 
     // ── Vulkan 1.3 dispatch audit ─────────────────────────────────────────────
     // Run immediately after init(*device) so failures surface at startup, not at
