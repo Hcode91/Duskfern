@@ -1,0 +1,33 @@
+diff --git a/FEXCore/Source/Interface/Context/Context.h b/FEXCore/Source/Interface/Context/Context.h
+index e374d85..8140513 100644
+--- a/FEXCore/Source/Interface/Context/Context.h
++++ b/FEXCore/Source/Interface/Context/Context.h
+@@ -209,6 +209,12 @@ public:
+     CodeMapWriter = std::move(Writer);
+   }
+ 
++  void GetCodeBufferUsage(size_t* Used, size_t* Usable) override {
++    auto Latest = GetLatest();
++    *Used = LatestOffset;
++    *Usable = Latest->UsableSize();
++  }
++
+   void FlushAndCloseCodeMap() override {
+     if (CodeMapWriter) {
+       CodeMapWriter.reset();
+diff --git a/FEXCore/include/FEXCore/Core/Context.h b/FEXCore/include/FEXCore/Core/Context.h
+index ec61b90..124729a 100644
+--- a/FEXCore/include/FEXCore/Core/Context.h
++++ b/FEXCore/include/FEXCore/Core/Context.h
+@@ -141,6 +141,11 @@ public:
+   virtual void FlushAndCloseCodeMap() = 0;
+ 
+   FEX_DEFAULT_VISIBILITY virtual void ClearCodeCache(FEXCore::Core::InternalThreadState* Thread, bool NewCodeBuffer = true) = 0;
++
++  // PocketOberon: bytes used so far in the current code buffer and the buffer's usable size, so
++  // ahead-of-time cache generation can save before the buffer overflows (an overflow starts a new
++  // buffer and leaves stale relocations behind).
++  FEX_DEFAULT_VISIBILITY virtual void GetCodeBufferUsage(size_t* Used, size_t* Usable) = 0;
+   FEX_DEFAULT_VISIBILITY virtual void InvalidateCodeBuffersCodeRange(uint64_t Start, uint64_t Length) = 0;
+   FEX_DEFAULT_VISIBILITY virtual void
+   InvalidateThreadCachedCodeRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length) = 0;

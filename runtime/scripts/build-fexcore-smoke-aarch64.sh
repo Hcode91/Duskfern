@@ -8,6 +8,10 @@ readonly FEX_SOURCE="${PROJECT_ROOT}/runtime/sources/fex"
 readonly BUILD_DIR="${PROJECT_ROOT}/runtime/build/fexcore-smoke-build"
 STAGE_DIR="${PROJECT_ROOT}/runtime/build/fexcore-smoke-stage"
 PATCH_PATH="${PROJECT_ROOT}/runtime/patches/fex-fexcore-only.patch"
+# PocketOberon: lets ahead-of-time cache generation see how full FEX's code buffer is. It
+# changes FEXCore's public Context header, so unlike the patch above it stays applied: shadPS4
+# is compiled against these headers after this script.
+AOT_PATCH_PATH="${PROJECT_ROOT}/runtime/patches/fex-pocketoberon-aot.patch"
 SMOKE_SOURCE="${PROJECT_ROOT}/runtime/probes/fexcore-smoke.cpp"
 VERIFIER="${PROJECT_ROOT}/runtime/tests/verify-fexcore-smoke-build.mjs"
 GUEST_ENGINE_SOURCE="${PROJECT_ROOT}/src/core/fex/fex_guest_engine.cpp"
@@ -75,6 +79,9 @@ git -C "${FEX_SOURCE}" submodule foreach --quiet --recursive '
 git -C "${FEX_SOURCE}" apply --check "${PATCH_PATH}"
 git -C "${FEX_SOURCE}" apply "${PATCH_PATH}"
 PATCH_APPLIED=1
+if ! git -C "${FEX_SOURCE}" apply -R --check "${AOT_PATCH_PATH}" 2>/dev/null; then
+  git -C "${FEX_SOURCE}" apply "${AOT_PATCH_PATH}"
+fi
 
 cmake -S "${FEX_SOURCE}" -B "${BUILD_DIR}" -G Ninja \
   -DCMAKE_SYSTEM_NAME=Linux \

@@ -30,6 +30,11 @@
 #include "core/tls.h"
 #include "ipc/ipc.h"
 
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+#include <unistd.h>
+#include <xxhash.h>
+#endif
+
 #ifndef _WIN32
 #include <signal.h>
 #endif
@@ -113,6 +118,159 @@ static std::optional<GuestExecutionRange> QueryGuestExecutableMemory(void* conte
     if (begin == 0 || end <= begin) return std::nullopt;
     if (!SealGuestExecutableMemory(*memory, begin, end - begin)) return std::nullopt;
     return GuestExecutionRange{begin, end - begin, true, false};
+}
+
+// PocketOberon: reads one pointer of the given DWARF encoding (only what .eh_frame_hdr uses).
+static bool ReadEhPointer(const u8*& cursor, const u8* end, u8 encoding, VAddr hdr_start,
+                          u64& value) {
+    if (encoding == 0xff) return false; // DW_EH_PE_omit
+    const VAddr field = reinterpret_cast<VAddr>(cursor);
+    s64 raw{};
+    switch (encoding & 0x0f) {
+    case 0x03: { // udata4
+        if (end - cursor < 4) return false;
+        u32 v;
+        std::memcpy(&v, cursor, 4);
+        raw = v;
+        cursor += 4;
+        break;
+    }
+    case 0x0b: { // sdata4
+        if (end - cursor < 4) return false;
+        s32 v;
+        std::memcpy(&v, cursor, 4);
+        raw = v;
+        cursor += 4;
+        break;
+    }
+    case 0x00:   // absptr
+    case 0x04:   // udata8
+    case 0x0c: { // sdata8
+        if (end - cursor < 8) return false;
+        std::memcpy(&raw, cursor, 8);
+        cursor += 8;
+        break;
+    }
+    default:
+        return false;
+    }
+    switch (encoding & 0x70) {
+    case 0x00:
+        value = static_cast<u64>(raw);
+        return true;
+    case 0x10: // pcrel
+        value = field + raw;
+        return true;
+    case 0x30: // datarel
+        value = hdr_start + raw;
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Tells FEX about a loaded module so its code can be translated ahead of time and cached.
+static void RegisterAotModule(Module* module) {
+    Fex::AotModuleInfo info;
+    info.Name = module->file.filename().string();
+    info.Base = module->GetBaseAddress();
+    info.Size = module->aligned_base_size;
+
+    XXH64_hash_t hash = 0x504f434b45544f42ULL;
+    for (const auto& phdr : module->elf.GetProgramHeader()) {
+        if (phdr.p_type != PT_LOAD || (phdr.p_flags & PF_EXEC) == 0 || phdr.p_memsz == 0) {
+            continue;
+        }
+        const VAddr begin = info.Base + phdr.p_vaddr;
+        const VAddr page_begin = Common::AlignDown(begin, 0x1000);
+        const VAddr page_end = Common::AlignUp(begin + phdr.p_memsz, 0x1000);
+        info.CodeRanges.push_back({page_begin, page_end - page_begin, true, false});
+        hash = XXH3_64bits_withSeed(reinterpret_cast<const void*>(begin), phdr.p_filesz, hash);
+    }
+    if (info.CodeRanges.empty()) return;
+    info.FileId = hash ^ (static_cast<u64>(info.Size) << 20);
+    if (info.FileId == ~0ULL) info.FileId = 0; // reserved by FEX's code map format
+
+    const auto in_code = [&](VAddr address) {
+        for (const auto& range : info.CodeRanges) {
+            if (address >= range.Begin && address < range.Begin + range.Size) return true;
+        }
+        return false;
+    };
+
+    // Function starts from the unwind table's binary search table.
+    if (module->eh_frame_hdr_size >= 4) {
+        const VAddr hdr_start = info.Base + module->eh_frame_hdr_addr;
+        const u8* cursor = reinterpret_cast<const u8*>(hdr_start);
+        const u8* end = cursor + module->eh_frame_hdr_size;
+        const u8 version = cursor[0];
+        const u8 frame_enc = cursor[1];
+        const u8 count_enc = cursor[2];
+        const u8 table_enc = cursor[3];
+        cursor += 4;
+        u64 frame_ptr{};
+        u64 count{};
+        if (version == 1 && ReadEhPointer(cursor, end, frame_enc, hdr_start, frame_ptr) &&
+            ReadEhPointer(cursor, end, count_enc, hdr_start, count)) {
+            for (u64 i = 0; i < count; ++i) {
+                u64 location{};
+                u64 fde{};
+                if (!ReadEhPointer(cursor, end, table_enc, hdr_start, location) ||
+                    !ReadEhPointer(cursor, end, table_enc, hdr_start, fde)) {
+                    break;
+                }
+                if (in_code(location)) info.FunctionOffsets.push_back(location - info.Base);
+            }
+        }
+    }
+    const VAddr entry = module->GetEntryAddress();
+    if (entry != info.Base && in_code(entry)) info.FunctionOffsets.push_back(entry - info.Base);
+
+    // Addresses written into the code itself (rare in PS4 code, which is position independent).
+    module->ForEachRelocation([&](elf_relocation* rel, u32, bool) {
+        const VAddr target = info.Base + rel->rel_offset;
+        if (!in_code(target)) return;
+        info.Relocations.emplace_back(static_cast<u32>(rel->rel_offset),
+                                      rel->GetType() == R_X86_64_RELATIVE);
+    });
+
+    LOG_INFO(Core_Linker, "AOT: module {} id={:016x} functions={}", info.Name, info.FileId,
+             info.FunctionOffsets.size());
+    Fex::AotRegisterModule(std::move(info));
+}
+
+// PocketOberon: translate every module of the game ahead of time, then exit. Modules the game
+// only loads later (for example Unity's Il2CppUserAssemblies.prx) are loaded here as well.
+void Linker::GenerateAotCaches() {
+    const auto game_dir = m_modules[0]->file.parent_path();
+    std::vector<std::filesystem::path> extra;
+    std::error_code ec;
+    for (auto it = std::filesystem::recursive_directory_iterator(game_dir, ec);
+         !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        auto ext = it->path().extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (ext != ".prx" && ext != ".sprx") continue;
+        const auto name = it->path().filename();
+        bool loaded = false;
+        for (const auto& m : m_modules) loaded |= m->file.filename() == name;
+        if (!loaded) extra.push_back(it->path());
+    }
+    for (const auto& path : extra) {
+        LOG_INFO(Core_Linker, "AOT: also translating {}", path.string());
+        const s32 handle = LoadModule(path, true);
+        if (handle >= 0) Relocate(m_modules[handle].get());
+    }
+    if (const auto failure = InitializeFexRuntime()) {
+        std::fprintf(stderr, "POCKETOBERON_AOT error=fex_runtime\n");
+        std::fflush(stderr);
+        _exit(1);
+    }
+    const int result = Fex::AotGenerate();
+    std::fflush(stdout);
+    std::fflush(stderr);
+    _exit(result);
 }
 
 static void ReportGuestHleFailure(void*, const GuestCpu::HleCallFailure& failure) {
@@ -512,6 +670,12 @@ void Linker::Execute(const std::vector<std::string>& args) {
 
     memory->SetupMemoryRegions(fmem_size, use_extended_mem1, use_extended_mem2);
 
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+    if (Fex::AotGenerating()) {
+        GenerateAotCaches();
+    }
+#endif
+
     main_thread.Run([this, module, &args](std::stop_token) {
         Common::SetCurrentThreadName("Game:Main");
         std::set_terminate(Common::Log::Terminate);
@@ -587,6 +751,9 @@ s32 Linker::LoadModule(const std::filesystem::path& elf_name, bool is_dynamic) {
     }
 
     num_static_modules += !is_dynamic;
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+    RegisterAotModule(module.get());
+#endif
     m_modules.emplace_back(std::move(module));
 
     Core::Devtools::Widget::ModuleList::AddModule(elf_name.filename().string(), elf_name);

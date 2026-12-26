@@ -8,16 +8,21 @@
 #include "Common/Config.h"
 #include "Common/HostFeatures.h"
 #include <FEXCore/Config/Config.h>
+#include <FEXCore/Core/CodeCache.h>
 #include <FEXCore/Core/Context.h>
 #include <FEXCore/Core/CoreState.h>
 #include <FEXCore/Core/SignalDelegator.h>
 #include <FEXCore/Core/X86Enums.h>
 #include <FEXCore/Debug/InternalThreadState.h>
+#include <FEXCore/HLE/SourcecodeResolver.h>
 #include <FEXCore/HLE/SyscallHandler.h>
 #include <FEXCore/Utils/ArchHelpers/Arm64.h>
 #include <FEXCore/Utils/LogManager.h>
 
+#include <dirent.h>
+#include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/uio.h>
 #include <unistd.h>
 #include <ucontext.h>
@@ -39,7 +44,9 @@ __attribute__((weak)) u64 FexCurrentGuestStackTop() noexcept {
 }
 } // namespace Libraries::Kernel
 #include <limits>
+#include <map>
 #include <mutex>
+#include <set>
 #include <optional>
 #include <shared_mutex>
 #include <string>
@@ -80,6 +87,194 @@ struct ActiveFexExecutionState final {
 };
 
 thread_local ActiveFexExecutionState ActiveFexExecution;
+
+// PocketOberon: ahead-of-time translated code.
+//
+// FEX can save the ARM64 code it generates for a guest binary into a "code cache" file and map it
+// back in later, falling back to its just-in-time translator for anything the cache lacks. Its
+// own frontends only know Linux ELF and Windows PE files, so this registry tells FEX about the
+// PS4 modules the linker loads (eboot.bin, game and system .prx files):
+// - LookupExecutableFileSection reports which module an address belongs to.
+// - In generate mode every known function of every module is translated and saved, one cache
+//   file per 3/4 of a FEX code buffer, so nothing is lost when a buffer fills.
+// - In play mode the caches are mapped and their pages are relocated lazily on first execution
+//   (HandleCodeCacheFault), and every block FEX still has to translate is appended to a code map,
+//   so the next generate run also covers it.
+// Everything is written on the device from the player's own game files.
+struct AotLoadedCache final {
+  void* Mapping {MAP_FAILED};
+  size_t MappingSize {};
+  fextl::unique_ptr<FEXCore::MappedCodeCacheFile> Cache;
+
+  ~AotLoadedCache() {
+    Cache.reset();
+    if (Mapping != MAP_FAILED) munmap(Mapping, MappingSize);
+  }
+};
+
+struct AotModuleState final {
+  FEXCore::ExecutableFileInfo Info;
+  std::optional<FEXCore::ExecutableFileSectionInfo> Section;
+  std::string Name;
+  std::uintptr_t Base {};
+  std::size_t Size {};
+  std::vector<GuestExecutionRange> CodeRanges;
+  std::vector<std::uint64_t> FunctionOffsets;
+  std::vector<std::unique_ptr<AotLoadedCache>> Caches;
+  bool CachesLoaded {};
+};
+
+class AotCodeMapOpener final : public FEXCore::CodeMapOpener {
+public:
+  std::string Path;
+  int OpenCodeMapFile() override {
+    if (Path.empty()) return -1;
+    return open(Path.c_str(), O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC, 0600);
+  }
+};
+
+struct AotRegistry final {
+  std::shared_mutex Mutex;
+  std::map<std::uintptr_t, std::unique_ptr<AotModuleState>> Modules;
+  FEXCore::Context::Context* Context {};
+  BridgeSyscallHandler* Syscalls {};
+  std::string Dir;
+  bool Generate {};
+  bool CachingEnabled {};
+  bool Configured {};
+  std::atomic_bool HasCaches {};
+  std::mutex FinalizeMutex;
+  AotCodeMapOpener CodeMapOpener;
+};
+
+AotRegistry& Aot() {
+  static AotRegistry registry;
+  return registry;
+}
+
+std::string AotHex(std::uint64_t value) {
+  char text[17];
+  std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(value));
+  return text;
+}
+
+std::string AotCachePrefix(const AotModuleState& module) {
+  return module.Name + "-" + AotHex(module.Info.FileId) + ".";
+}
+
+std::vector<std::string> AotListDir(const std::string& dir) {
+  std::vector<std::string> names;
+  if (DIR* handle = opendir(dir.c_str())) {
+    while (const dirent* entry = readdir(handle)) names.emplace_back(entry->d_name);
+    closedir(handle);
+  }
+  std::sort(names.begin(), names.end());
+  return names;
+}
+
+// Reads POCKETOBERON_AOT_DIR / POCKETOBERON_AOT_GENERATE once, before FEX's config is applied.
+void AotConfigure() {
+  auto& aot = Aot();
+  if (aot.Configured) return;
+  aot.Configured = true;
+  const char* dir = std::getenv("POCKETOBERON_AOT_DIR");
+  if (dir == nullptr || *dir == '\0') return;
+  aot.Dir = dir;
+  while (aot.Dir.size() > 1 && aot.Dir.back() == '/') aot.Dir.pop_back();
+  mkdir(aot.Dir.c_str(), 0700);
+  const char* generate = std::getenv("POCKETOBERON_AOT_GENERATE");
+  aot.Generate = generate != nullptr && *generate != '\0' && *generate != '0';
+  bool haveCaches = false;
+  for (const auto& name : AotListDir(aot.Dir)) {
+    if (name.size() > 4 && name.ends_with(".fxc")) haveCaches = true;
+  }
+  // Cached code is only valid for code generated with the same settings, so FEX must run with
+  // code caching on both when generating and when loading (it changes how constants are emitted).
+  aot.CachingEnabled = aot.Generate || haveCaches;
+  std::fprintf(stderr, "POCKETOBERON_AOT dir=%s generate=%d caching=%d\n", aot.Dir.c_str(),
+               aot.Generate ? 1 : 0, aot.CachingEnabled ? 1 : 0);
+}
+
+// Caller holds the registry lock exclusively and the context's code invalidation mutex.
+void AotLoadModuleCaches(AotModuleState& module, FEXCore::Context::Context& context) {
+  auto& aot = Aot();
+  if (module.CachesLoaded || !aot.CachingEnabled || aot.Generate || aot.Dir.empty()) return;
+  module.CachesLoaded = true;
+  const auto prefix = AotCachePrefix(module);
+  size_t loaded = 0;
+  for (const auto& name : AotListDir(aot.Dir)) {
+    if (!name.starts_with(prefix) || !name.ends_with(".fxc")) continue;
+    const auto path = aot.Dir + "/" + name;
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) continue;
+    struct stat info {};
+    if (fstat(fd, &info) != 0 || info.st_size <= 0) {
+      close(fd);
+      continue;
+    }
+    auto entry = std::make_unique<AotLoadedCache>();
+    entry->MappingSize = static_cast<size_t>(info.st_size);
+    entry->Mapping = mmap(nullptr, entry->MappingSize, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (entry->Mapping == MAP_FAILED) continue;
+    auto span = std::span {static_cast<std::byte*>(entry->Mapping), entry->MappingSize};
+    entry->Cache = context.GetCodeCache().LoadCache(span, module.Info, module.Base);
+    if (!entry->Cache) {
+      std::fprintf(stderr, "POCKETOBERON_AOT load_failed file=%s\n", name.c_str());
+      continue;
+    }
+    context.GetCodeCache().RegisterMappedCodeBuffer(*entry->Cache);
+    context.GetCodeCache().EnableLoadedSection(nullptr, *entry->Cache, *module.Section);
+    module.Caches.push_back(std::move(entry));
+    ++loaded;
+  }
+  if (loaded != 0) aot.HasCaches.store(true, std::memory_order_release);
+  std::fprintf(stderr, "POCKETOBERON_AOT module=%s base=%#lx id=%s caches=%zu\n", module.Name.c_str(),
+               static_cast<unsigned long>(module.Base), AotHex(module.Info.FileId).c_str(), loaded);
+}
+
+void AotAttachContext(FEXCore::Context::Context& context, BridgeSyscallHandler& syscalls) {
+  auto& aot = Aot();
+  std::scoped_lock invalidation {context.GetCodeInvalidationMutex()};
+  std::unique_lock lock {aot.Mutex};
+  aot.Context = &context;
+  aot.Syscalls = &syscalls;
+  if (aot.Dir.empty()) return;
+  if (!aot.Generate) {
+    // Record every block that still has to be translated while playing.
+    char name[96];
+    std::snprintf(name, sizeof(name), "/codemap-%ld-%d.bin", static_cast<long>(time(nullptr)),
+                  static_cast<int>(getpid()));
+    aot.CodeMapOpener.Path = aot.Dir + name;
+    context.SetCodeMapWriter(fextl::make_unique<FEXCore::CodeMapWriter>(aot.CodeMapOpener, false));
+  }
+  for (auto& [_, module] : aot.Modules) AotLoadModuleCaches(*module, context);
+}
+
+void AotDetachContext(FEXCore::Context::Context& context) {
+  auto& aot = Aot();
+  std::unique_lock lock {aot.Mutex};
+  if (aot.Context != &context) return;
+  context.FlushAndCloseCodeMap();
+  aot.HasCaches.store(false, std::memory_order_release);
+  for (auto& [_, module] : aot.Modules) {
+    module->Caches.clear();
+    module->CachesLoaded = false;
+  }
+  aot.Context = nullptr;
+  aot.Syscalls = nullptr;
+}
+
+std::optional<FEXCore::ExecutableFileSectionInfo> AotLookupSection(std::uint64_t address) {
+  auto& aot = Aot();
+  std::shared_lock lock {aot.Mutex};
+  auto it = aot.Modules.upper_bound(static_cast<std::uintptr_t>(address));
+  if (it == aot.Modules.begin()) return std::nullopt;
+  --it;
+  const auto& module = *it->second;
+  if (address >= module.Base + module.Size) return std::nullopt;
+  return module.Section;
+}
 
 struct PendingOrbisSignalState final {
   std::uintptr_t Handler {};
@@ -260,6 +455,11 @@ public:
       FEXCore::Config::Load();
       FEXCore::Config::Set(FEXCore::Config::CONFIG_IS64BIT_MODE, "1");
       FEXCore::Config::Set(FEXCore::Config::CONFIG_DISABLETELEMETRY, "1");
+      AotConfigure();
+      if (Aot().CachingEnabled) {
+        FEXCore::Config::Set(FEXCore::Config::CONFIG_ENABLECODECACHINGWIP, "1");
+        FEXCore::Config::Set(FEXCore::Config::CONFIG_ENABLELAZYCODECACHINGWIP, "1");
+      }
       // x86 keeps stores in program order for every kind of store, but FEX by default only
       // orders plain integer loads/stores. Vector moves (MOVUPS/MOVDQU struct copies) and
       // REP MOVS/STOS can then become visible to other threads before earlier stores. Unity's
@@ -877,8 +1077,8 @@ static void CountHleCall(uint64_t operation, uint64_t guest_rsp) {
   }
 
   std::optional<FEXCore::ExecutableFileSectionInfo>
-  LookupExecutableFileSection(FEXCore::Core::InternalThreadState*, uint64_t) override {
-    return std::nullopt;
+  LookupExecutableFileSection(FEXCore::Core::InternalThreadState*, uint64_t address) override {
+    return AotLookupSection(address);
   }
 
   [[nodiscard]] const std::optional<EngineFailure>& FailureResult(const InvocationState& state) const {
@@ -1298,6 +1498,7 @@ public:
         return Failure(EngineStage::Teardown, EBUSY);
       }
     }
+    if (Context != nullptr) AotDetachContext(*Context);
     Context.reset();
     SignalDelegator.reset();
     Syscalls.reset();
@@ -1424,6 +1625,7 @@ EngineResult<std::unique_ptr<GuestEngine>> GuestEngine::Create(GuestBridge& brid
   if (!impl->Context->InitCore()) {
     return fail(Failure(EngineStage::Context, EIO));
   }
+  AotAttachContext(*impl->Context, *impl->Syscalls);
 
   return std::unique_ptr<GuestEngine> {new GuestEngine {std::move(impl)}};
 }
@@ -1675,6 +1877,197 @@ GuestExecutionRange GuestEngine::CallbackReturnRange() const {
   if (ImplState == nullptr || ImplState->CallbackReturn == nullptr) return {};
   return {reinterpret_cast<std::uintptr_t>(ImplState->CallbackReturn->Get()),
           ImplState->PageSize, true, false};
+}
+
+void AotRegisterModule(AotModuleInfo info) {
+  auto& aot = Aot();
+  auto module = std::make_unique<AotModuleState>();
+  module->Name = std::move(info.Name);
+  module->Base = info.Base;
+  module->Size = info.Size;
+  module->CodeRanges = std::move(info.CodeRanges);
+  module->FunctionOffsets = std::move(info.FunctionOffsets);
+  module->Info.FileId = info.FileId;
+  module->Info.Filename = fextl::string {module->Name.c_str()};
+  for (const auto& [offset, relative] : info.Relocations) {
+    module->Info.Relocations[offset] =
+        relative ? FEXCore::GuestRelocationType::Rel64 : FEXCore::GuestRelocationType::Skip;
+  }
+  module->Section.emplace(FEXCore::ExecutableFileSectionInfo {
+      module->Info, module->Base, module->Base, module->Base + module->Size});
+
+  AotModuleState* added {};
+  FEXCore::Context::Context* context {};
+  {
+    std::unique_lock lock {aot.Mutex};
+    auto& slot = aot.Modules[module->Base];
+    slot = std::move(module);
+    added = slot.get();
+    context = aot.Context;
+  }
+  if (context == nullptr) return;
+  // Same order as FEX's compile path (code invalidation mutex, then the registry), which looks
+  // modules up while holding the invalidation mutex.
+  std::scoped_lock invalidation {context->GetCodeInvalidationMutex()};
+  std::unique_lock lock {aot.Mutex};
+  if (aot.Context == context) AotLoadModuleCaches(*added, *context);
+}
+
+void AotUnregisterModule(std::uintptr_t base) {
+  auto& aot = Aot();
+  std::unique_lock lock {aot.Mutex};
+  aot.Modules.erase(base);
+}
+
+bool AotGenerating() noexcept {
+  AotConfigure();
+  return Aot().Generate;
+}
+
+bool HandleCodeCacheFault(void* address) noexcept {
+  auto& aot = Aot();
+  if (!aot.HasCaches.load(std::memory_order_acquire)) return false;
+  const auto fault = reinterpret_cast<std::uintptr_t>(address);
+  std::shared_lock lock {aot.Mutex};
+  if (aot.Context == nullptr) return false;
+  for (auto& [_, module] : aot.Modules) {
+    for (auto& entry : module->Caches) {
+      auto& code = *entry->Cache;
+      const auto begin = reinterpret_cast<std::uintptr_t>(code.CodeBuffer.data());
+      if (fault < begin || fault >= begin + code.CodeBuffer.size_bytes()) continue;
+      std::scoped_lock finalize {aot.FinalizeMutex};
+      const size_t page = (fault - begin) / FEXCore::Utils::FEX_PAGE_SIZE;
+      auto range = aot.Context->GetCodeCache().SelectCodeRangeToFinalize(code, page, page + 1);
+      if (!range.empty()) aot.Context->GetCodeCache().FinalizeCodePages(code, range);
+      return true;
+    }
+  }
+  return false;
+}
+
+int AotGenerate() {
+  auto& aot = Aot();
+  // FEX looks modules up (AotLookupSection) while compiling, so the registry lock is only held
+  // to take this snapshot. Nothing unloads modules while generating.
+  std::vector<AotModuleState*> modules;
+  FEXCore::Context::Context* contextPtr {};
+  BridgeSyscallHandler* syscalls {};
+  {
+    std::shared_lock lock {aot.Mutex};
+    contextPtr = aot.Context;
+    syscalls = aot.Syscalls;
+    for (auto& [_, module] : aot.Modules) modules.push_back(module.get());
+  }
+  if (!aot.Generate || contextPtr == nullptr || syscalls == nullptr) {
+    std::fprintf(stderr, "POCKETOBERON_AOT error=not_ready\n");
+    return 1;
+  }
+  auto& context = *contextPtr;
+
+  // Blocks that earlier play sessions still had to translate, per module.
+  std::map<std::uint64_t, std::set<std::uint64_t>> recorded;
+  for (const auto& name : AotListDir(aot.Dir)) {
+    if (!name.starts_with("codemap-") || !name.ends_with(".bin")) continue;
+    std::ifstream file {aot.Dir + "/" + name, std::ios::binary};
+    for (auto& [fileId, contents] : FEXCore::CodeMap::ParseCodeMap(file)) {
+      recorded[fileId].insert(contents.Blocks.begin(), contents.Blocks.end());
+    }
+  }
+
+  context.GetCodeCache().InitiateCacheGeneration();
+  auto* thread = context.CreateThread(0, 0);
+  if (thread == nullptr) return 1;
+  ThreadScope threadScope {context, thread};
+  GuestSegmentState segments;
+  segments.Initialize(thread->CurrentFrame->State);
+  std::vector<GuestExecutionRange> ranges;
+  for (const auto* module : modules) {
+    ranges.insert(ranges.end(), module->CodeRanges.begin(), module->CodeRanges.end());
+  }
+  if (std::holds_alternative<EngineFailure>(syscalls->RegisterThread(thread, ranges))) return 1;
+  ExecutableRangeScope rangeScope {*syscalls, thread};
+
+  const uint64_t maxInst = std::max<int64_t>(1, FEXCore::Config::Get_MAXINST());
+  int failures = 0;
+  size_t totalFunctions = 0;
+  for (const auto* module : modules) totalFunctions += module->FunctionOffsets.size();
+  size_t doneFunctions = 0;
+
+  for (auto* modulePtr : modules) {
+    auto& module = *modulePtr;
+    std::set<std::uint64_t> offsets {module.FunctionOffsets.begin(), module.FunctionOffsets.end()};
+    size_t fromCodeMap = 0;
+    if (auto it = recorded.find(module.Info.FileId); it != recorded.end()) {
+      for (auto offset : it->second) fromCodeMap += offsets.insert(offset).second ? 1 : 0;
+    }
+    const auto inCode = [&](std::uintptr_t address) {
+      return std::ranges::any_of(module.CodeRanges,
+                                 [&](const auto& range) { return Contains(range, address, 1); });
+    };
+
+    // Old caches of this module (any version) are replaced.
+    for (const auto& name : AotListDir(aot.Dir)) {
+      if (name.starts_with(module.Name + "-") && name.ends_with(".fxc")) {
+        unlink((aot.Dir + "/" + name).c_str());
+      }
+    }
+
+    size_t chunk = 0;
+    size_t inChunk = 0;
+    size_t compiled = 0;
+    size_t skipped = 0;
+    const auto save = [&]() -> bool {
+      const auto path = aot.Dir + "/" + AotCachePrefix(module) + std::to_string(chunk) + ".fxc";
+      const auto temp = path + ".new";
+      const int fd = open(temp.c_str(), O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC, 0600);
+      if (fd < 0) return false;
+      const bool ok = context.GetCodeCache().SaveData(*thread, fd, *module.Section, 0);
+      const bool closed = close(fd) == 0;
+      if (!ok || !closed || rename(temp.c_str(), path.c_str()) != 0) {
+        unlink(temp.c_str());
+        return false;
+      }
+      return true;
+    };
+
+    std::fprintf(stderr, "POCKETOBERON_AOT generate module=%s functions=%zu from_codemap=%zu\n",
+                 module.Name.c_str(), module.FunctionOffsets.size(), fromCodeMap);
+    context.ClearCodeCache(thread, true);
+    for (auto offset : offsets) {
+      const auto rip = module.Base + offset;
+      ++doneFunctions;
+      if (!inCode(rip) || !context.CheckIfBlockIsCacheable(*thread, rip, maxInst)) {
+        ++skipped;
+        continue;
+      }
+      context.CompileRIP(thread, rip);
+      ++compiled;
+      ++inChunk;
+      size_t used = 0;
+      size_t usable = 0;
+      context.GetCodeBufferUsage(&used, &usable);
+      if (used > usable / 4 * 3) {
+        if (!save()) ++failures;
+        ++chunk;
+        inChunk = 0;
+        context.ClearCodeCache(thread, true);
+      }
+      if (doneFunctions % 2000 == 0) {
+        std::fprintf(stderr, "POCKETOBERON_AOT progress done=%zu total=%zu\n", doneFunctions,
+                     totalFunctions);
+      }
+    }
+    if (inChunk != 0) {
+      if (!save()) ++failures;
+      ++chunk;
+    }
+    context.ClearCodeCache(thread, true);
+    std::fprintf(stderr,
+                 "POCKETOBERON_AOT generated module=%s compiled=%zu skipped=%zu files=%zu\n",
+                 module.Name.c_str(), compiled, skipped, chunk);
+  }
+  std::fprintf(stderr, "POCKETOBERON_AOT done failures=%d\n", failures);
+  return failures == 0 ? 0 : 1;
 }
 
 } // namespace Core::Fex

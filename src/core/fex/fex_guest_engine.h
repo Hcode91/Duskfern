@@ -9,7 +9,10 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
+#include <utility>
 #include <variant>
+#include <vector>
 
 #ifndef _WIN32
 #include <signal.h>
@@ -81,6 +84,28 @@ bool BachataQueryGuestRipSyscall(uint64_t* out_rip, uint64_t* out_syscall) noexc
 // would otherwise swallow the interrupting EINTR inside libstdc++.
 void FlushPendingGuestOrbisSignal() noexcept;
 #endif
+
+// PocketOberon: ahead-of-time translated code for PS4 modules (see AotRegistry in the source).
+struct AotModuleInfo final {
+  std::string Name;                                       // module file name, e.g. eboot.bin
+  std::uintptr_t Base {};                                 // load address
+  std::size_t Size {};                                    // mapped size from Base
+  std::uint64_t FileId {};                                // hash of the module's code bytes
+  std::vector<GuestExecutionRange> CodeRanges;            // executable segments
+  std::vector<std::uint64_t> FunctionOffsets;             // known function starts, from Base
+  std::vector<std::pair<std::uint32_t, bool>> Relocations; // code offsets holding addresses;
+                                                          // true = module-relative
+};
+
+// Tells FEX about a loaded module; loads its cached code when caching is on.
+void AotRegisterModule(AotModuleInfo info);
+void AotUnregisterModule(std::uintptr_t base);
+// True when started to translate the game ahead of time (POCKETOBERON_AOT_GENERATE).
+bool AotGenerating() noexcept;
+// Translates every registered module and writes the caches; returns 0 on success.
+int AotGenerate();
+// Relocates a cached code page on its first use. Call first from the SIGSEGV handler.
+bool HandleCodeCacheFault(void* address) noexcept;
 
 class GuestEngine final {
 public:

@@ -161,6 +161,13 @@ static void DumpFexGuestFault(void* raw_context) {
 #endif
 
 void SignalHandler(int sig, siginfo_t* info, void* raw_context) {
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+    // PocketOberon: first use of a page of ahead-of-time translated code; not a crash.
+    if ((sig == SIGSEGV || sig == SIGBUS) && info != nullptr &&
+        ::Core::Fex::HandleCodeCacheFault(info->si_addr)) {
+        return;
+    }
+#endif
     Common::ReportCrash(raw_context, sig, info);
     const auto* signals = Signals::Instance();
 

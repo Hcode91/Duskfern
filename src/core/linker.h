@@ -182,6 +182,7 @@ public:
 private:
 #ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
     std::optional<GuestExecutionFailure> InitializeFexRuntime();
+    [[noreturn]] void GenerateAotCaches();
 #endif
     void* CallAppHeapMalloc(u64 size);
     void CallAppHeapFree(void* pointer);
