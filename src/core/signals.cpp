@@ -128,6 +128,20 @@ static void DumpFexGuestFault(void* raw_context) {
             LOG_CRITICAL(Debug, "host x{} = {:#x}{}", r, mc.regs[r], text);
         }
     }
+    // Memory around every register that holds a guest address (the guest's data structures).
+    for (int r = 4; r < 20; ++r) {
+        const u64 addr = mc.regs[r];
+        if (addr < 0x100000000ULL || addr >= 0x900000000ULL) {
+            continue;
+        }
+        std::array<u64, 6> around{};
+        const iovec l{around.data(), sizeof(around)};
+        const iovec rm{reinterpret_cast<void*>(addr - 0x10), sizeof(around)};
+        if (process_vm_readv(getpid(), &l, 1, &rm, 1, 0) == sizeof(around)) {
+            LOG_CRITICAL(Debug, "mem x{} [{:#x}-0x10]: {:#x} {:#x} | {:#x} {:#x} {:#x} {:#x}", r, addr,
+                         around[0], around[1], around[2], around[3], around[4], around[5]);
+        }
+    }
     const u64 guest_rsp = mc.regs[8];
     std::array<u64, 256> words{};
     const iovec local{words.data(), sizeof(words)};

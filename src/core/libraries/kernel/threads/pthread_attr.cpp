@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "common/logging/log.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/kernel/threads/pthread.h"
@@ -261,6 +262,9 @@ int PS4_SYSV_ABI posix_pthread_attr_get_np(PthreadT pthread, PthreadAttrT* dstat
     }
     pthread->lock.unlock();
     memcpy(dst, &attr, sizeof(PthreadAttr));
+    LOG_INFO(Kernel_Pthread, "attr_get_np: thread '{}' stack={} size={:#x} (top {:#x})",
+             pthread->name, fmt::ptr(attr.stackaddr_attr), attr.stacksize_attr,
+             reinterpret_cast<uintptr_t>(attr.stackaddr_attr) + attr.stacksize_attr);
     return ret;
 }
 
