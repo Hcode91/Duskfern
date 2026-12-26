@@ -9,6 +9,8 @@
 #include "common/logging/log.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/libs.h"
+#include "core/libraries/kernel/sync/semaphore.h"
+#include "core/libraries/kernel/threads/pthread.h"
 #ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
 #include "core/guest_cpu/hle_call_adapter.h"
 #endif
@@ -59,7 +61,28 @@ public:
         };
 
         if (infinitely) {
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+            // A guest signal (Unity's GC suspend, signal 30) queued for this thread is only
+            // delivered at a safe point. Waiting on the condition variable forever never reached
+            // one, so the GC would wait for this thread's acknowledgement forever. Wake every
+            // 25 ms to deliver it, with the flag's lock released (the handler may use flags too).
+            const auto wait_start = std::chrono::steady_clock::now();
+            bool reported = false;
+            while (!m_cond_var.wait_for(lock, std::chrono::milliseconds{25}, waitFunc)) {
+                lock.unlock();
+                Core::Fex::FlushPendingGuestOrbisSignal();
+                if (!reported &&
+                    std::chrono::steady_clock::now() - wait_start > std::chrono::seconds{5}) {
+                    reported = true;
+                    LOG_WARNING(Kernel_Event, "'{}' still waiting on event flag '{}' (bits {:#x}) "
+                                              "after 5 s",
+                                g_curthread ? g_curthread->name : "?", m_name, bits);
+                }
+                lock.lock();
+            }
+#else
             m_cond_var.wait(lock, waitFunc);
+#endif
         } else {
             if (!m_cond_var.wait_for(lock, std::chrono::microseconds(micros), waitFunc)) {
                 if (result != nullptr) {

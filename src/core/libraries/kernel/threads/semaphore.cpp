@@ -51,6 +51,7 @@ public:
 
         // Create waiting thread object and add it into the list of waiters.
         WaitingThread waiter{need_count, is_fifo};
+        waiter.sema_name = name;
         const auto it = AddWaiter(&waiter);
 
         // Perform the wait.
@@ -113,6 +114,7 @@ public:
         u32 priority;
         s32 need_count;
         std::string thr_name;
+        std::string sema_name;
         bool was_signaled{};
         bool was_deleted{};
         bool was_canceled{};
@@ -144,7 +146,17 @@ public:
             lk.unlock();
             if (!timeout) {
                 // Wait indefinitely until we are woken up.
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+                // Report waits that look like deadlocks (Unity GC suspend/resume handshakes).
+                if (!sem.try_acquire_for(std::chrono::seconds{5})) {
+                    LOG_WARNING(Lib_Kernel, "'{}' still waiting on semaphore '{}' (needs {}) "
+                                             "after 5 s",
+                                thr_name, sema_name, need_count);
+                    sem.acquire();
+                }
+#else
                 sem.acquire();
+#endif
                 lk.lock();
             } else {
                 // Wait until timeout runs out, recording how much remaining time there was.
