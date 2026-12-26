@@ -50,7 +50,13 @@ constexpr VAddr USER_MIN = 0x1000000000ULL;
 #if defined(ENABLE_BACHATA_RUNTIME)
 // Android devices commonly expose a 39-bit userspace. Keep the managed guest range below
 // native mappings near the top of that space; compact titles use addresses inside this range.
-constexpr VAddr USER_MAX = 0x3FFFFFFFFFULL;
+// PocketOberon: up to 0x67FFFFFFFF rather than 0x3FFFFFFFFF. Some games map memory at fixed
+// addresses high up (CUSA53327 uses 0x4000000000 and 0x6000000000 with Fixed | NoOverwrite).
+// The rest of the 39-bit space (96 GB) stays free for the host: every FEX guest thread reserves
+// about 272 MB of address space for its code lookup tables, and with only 32 GB left a game
+// with many threads ran out and crashed in FEX's LookupCache. Host mappings already inside the
+// range are taken out of the usable regions below.
+constexpr VAddr USER_MAX = 0x67FFFFFFFFULL;
 #elif defined(__linux__)
 // Linux maps the shadPS4 executable around here, so limit the user maximum
 constexpr VAddr USER_MAX = 0x54FFFFFFFFFFULL;
