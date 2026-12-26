@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <chrono>
 #include "common/elf_info.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/posix_error.h"
@@ -95,7 +96,15 @@ int PthreadRwlock::Rdlock(const OrbisKernelTimespec* abstime) {
             return POSIX_ETIMEDOUT;
         }
     } else {
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+        // Deliver queued guest signals (GC suspend) while blocked, as in PthreadMutex::Lock.
+        while (!lock.try_lock_shared_until(std::chrono::steady_clock::now() +
+                                            std::chrono::milliseconds{25})) {
+            Core::Fex::FlushPendingGuestOrbisSignal();
+        }
+#else
         lock.lock_shared();
+#endif
     }
 
     curthread->rdlock_count++;
@@ -124,7 +133,15 @@ int PthreadRwlock::Wrlock(const OrbisKernelTimespec* abstime) {
             return POSIX_ETIMEDOUT;
         }
     } else {
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+        // Deliver queued guest signals (GC suspend) while blocked, as in PthreadMutex::Lock.
+        while (!lock.try_lock_until(std::chrono::steady_clock::now() +
+                                     std::chrono::milliseconds{25})) {
+            Core::Fex::FlushPendingGuestOrbisSignal();
+        }
+#else
         lock.lock();
+#endif
     }
 
     owner = curthread;

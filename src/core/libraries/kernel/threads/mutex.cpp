@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <chrono>
 #include <thread>
 #include "common/arch.h"
 #include "common/assert.h"
+#include "common/logging/log.h"
 #include "common/types.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/posix_error.h"
@@ -221,7 +223,27 @@ s32 PthreadMutex::Lock(const OrbisKernelTimespec* abstime, u64 usec) {
 
     s32 ret = 0;
     if (abstime == nullptr) {
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+        // A guest signal queued for this thread (Unity's GC suspend, signal 30) is only delivered
+        // at a safe point. Blocking in the host mutex forever never reached one: the thread that
+        // started the GC holds the GC lock and waits for this thread's acknowledgement, so both
+        // waited forever. Wake every 25 ms to deliver it, like a real kernel interrupts the wait.
+        const auto wait_start = std::chrono::steady_clock::now();
+        bool reported = false;
+        while (!m_lock.try_lock_for(std::chrono::milliseconds{25})) {
+            Core::Fex::FlushPendingGuestOrbisSignal();
+            if (!reported &&
+                std::chrono::steady_clock::now() - wait_start > std::chrono::seconds{5}) {
+                reported = true;
+                const Pthread* owner = m_owner;
+                LOG_WARNING(Lib_Kernel, "'{}' still waiting on mutex {} held by '{}' after 5 s",
+                            curthread ? curthread->name : "?", fmt::ptr(this),
+                            owner ? owner->name : "?");
+            }
+        }
+#else
         m_lock.lock();
+#endif
     } else if (abstime != THR_RELTIME && (abstime->tv_nsec < 0 || abstime->tv_nsec >= 1000000000))
         [[unlikely]] {
         ret = POSIX_EINVAL;
