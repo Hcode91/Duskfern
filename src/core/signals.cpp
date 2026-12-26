@@ -18,6 +18,10 @@
 static constexpr DWORD MS_VC_EXCEPTION = 0x406D1388;
 #else
 #include <csignal>
+#include <sys/uio.h>
+#include <unistd.h>
+#include "common/singleton.h"
+#include "core/linker.h"
 #include <pthread.h>
 #ifdef ARCH_X86_64
 #include <Zydis/Formatter.h>
@@ -100,6 +104,48 @@ static std::string DisassembleInstruction(void* code_address) {
     return buffer;
 }
 
+#if defined(SHADPS4_ENABLE_FEX_GUEST_CPU) && defined(__aarch64__)
+// Logs the host registers and the guest stack at an unhandled fault in FEX JIT code, with every
+// stack word that points into a loaded module shown as module+offset (a rough guest backtrace).
+// Inside JIT code FEX keeps the guest RSP in x8.
+static void DumpFexGuestFault(void* raw_context) {
+    const auto& mc = reinterpret_cast<const ucontext_t*>(raw_context)->uc_mcontext;
+    for (int i = 0; i < 31; i += 4) {
+        LOG_CRITICAL(Debug, "host x{}..: {:#x} {:#x} {:#x} {:#x}", i, mc.regs[i],
+                     i + 1 < 31 ? mc.regs[i + 1] : 0, i + 2 < 31 ? mc.regs[i + 2] : 0,
+                     i + 3 < 31 ? mc.regs[i + 3] : 0);
+    }
+    auto* linker = Common::Singleton<::Core::Linker>::Instance();
+    const auto describe = [&](u64 value) -> std::string {
+        if (auto* module = linker->FindByAddress(value)) {
+            return fmt::format(" ({}+{:#x})", module->name, value - module->GetBaseAddress());
+        }
+        return {};
+    };
+    for (int r = 0; r < 31; ++r) {
+        const auto text = describe(mc.regs[r]);
+        if (!text.empty()) {
+            LOG_CRITICAL(Debug, "host x{} = {:#x}{}", r, mc.regs[r], text);
+        }
+    }
+    const u64 guest_rsp = mc.regs[8];
+    std::array<u64, 256> words{};
+    const iovec local{words.data(), sizeof(words)};
+    const iovec remote{reinterpret_cast<void*>(guest_rsp), sizeof(words)};
+    const auto read = process_vm_readv(getpid(), &local, 1, &remote, 1, 0);
+    if (read <= 0) {
+        LOG_CRITICAL(Debug, "guest stack at {:#x} unreadable", guest_rsp);
+        return;
+    }
+    for (size_t i = 0; i < static_cast<size_t>(read) / sizeof(u64); ++i) {
+        const auto text = describe(words[i]);
+        if (!text.empty()) {
+            LOG_CRITICAL(Debug, "guest stack [rsp+{:#x}] = {:#x}{}", i * 8, words[i], text);
+        }
+    }
+}
+#endif
+
 void SignalHandler(int sig, siginfo_t* info, void* raw_context) {
     Common::ReportCrash(raw_context, sig, info);
     const auto* signals = Signals::Instance();
@@ -130,6 +176,9 @@ void SignalHandler(int sig, siginfo_t* info, void* raw_context) {
                 LOG_CRITICAL(Debug, "FEX guest state at fault: rip={:#x} rax={:#x}", guest_rip,
                              guest_rax);
             }
+#if defined(__aarch64__)
+            DumpFexGuestFault(raw_context);
+#endif
 #endif
             UNREACHABLE_MSG("Unhandled access violation at code address {}: {} address {}",
                             fmt::ptr(code_address), is_write ? "Write to" : "Read from",

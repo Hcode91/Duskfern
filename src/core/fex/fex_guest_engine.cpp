@@ -555,6 +555,10 @@ public:
     std::copy(std::begin(state.gregs), std::begin(state.gregs) + 16, saved_gprs.begin());
     const uint64_t saved_rip = state.rip;
     const uint64_t saved_rsp = state.gregs[REG_RSP];
+    // The handler clobbers vector registers too. At an HLE boundary xmm0 can hold the HLE's
+    // floating-point result (or arguments, at entry), so they have to survive the handler.
+    decltype(state.xmm) saved_xmm;
+    std::memcpy(&saved_xmm, &state.xmm, sizeof(saved_xmm));
     if (!looks_guest(work_rsp)) {
       std::fprintf(stderr,
                    "BACHATA_FEX_SIGNAL flush abort: no guest stack frame_rsp=%#lx\n",
@@ -568,8 +572,16 @@ public:
 
     // Zero guest GPRs for soft handler: frame may contain host SRA garbage that
     // looks like pointers (null+0xf8 SEGV). Keep FS/GS as-is for TLS.
+    // Flushes only happen at HLE boundaries, where CurrentFrame holds the real guest registers.
+    // Keep the callee-saved ones: a real signal handler starts with the interrupted thread's
+    // values in them, and Unity's (Boehm) GC suspend handler relies on that to scan pointers the
+    // thread holds only in registers. Zeroing them let the GC free objects still in use.
+    constexpr std::array kCalleeSaved {REG_RBX, REG_RBP, REG_R12, REG_R13, REG_R14, REG_R15};
     for (size_t i = 0; i < 16; ++i) {
       state.gregs[i] = 0;
+    }
+    for (const auto reg : kCalleeSaved) {
+      state.gregs[reg] = saved_gprs[reg];
     }
     state.gregs[REG_RSP] = work_rsp;
 
@@ -591,7 +603,22 @@ public:
       auto& mc = uctx->uc_mcontext;
       // Stack for the real handler (read at uctx+0xf8).
       mc.mc_rsp = work_rsp;
-      mc.mc_rbp = work_rsp;
+      // The interrupted registers, as the kernel would record them.
+      mc.mc_rax = saved_gprs[REG_RAX];
+      mc.mc_rbx = saved_gprs[REG_RBX];
+      mc.mc_rcx = saved_gprs[REG_RCX];
+      mc.mc_rdx = saved_gprs[REG_RDX];
+      mc.mc_rsi = saved_gprs[REG_RSI];
+      mc.mc_rdi = saved_gprs[REG_RDI];
+      mc.mc_rbp = saved_gprs[REG_RBP];
+      mc.mc_r8 = saved_gprs[REG_R8];
+      mc.mc_r9 = saved_gprs[REG_R9];
+      mc.mc_r10 = saved_gprs[REG_R10];
+      mc.mc_r11 = saved_gprs[REG_R11];
+      mc.mc_r12 = saved_gprs[REG_R12];
+      mc.mc_r13 = saved_gprs[REG_R13];
+      mc.mc_r14 = saved_gprs[REG_R14];
+      mc.mc_r15 = saved_gprs[REG_R15];
       if (looks_guest(saved_rip)) {
         mc.mc_rip = saved_rip;
       } else {
@@ -685,6 +712,7 @@ public:
 
     // Restore interrupted frame for resume (HLE or JIT trampoline).
     std::copy(saved_gprs.begin(), saved_gprs.end(), std::begin(state.gregs));
+    std::memcpy(&state.xmm, &saved_xmm, sizeof(saved_xmm));
     state.rip = saved_rip;
     state.gregs[REG_RSP] = saved_rsp;
     PendingOrbisSignal.Flushing = false;
