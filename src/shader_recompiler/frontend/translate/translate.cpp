@@ -927,6 +927,24 @@ void Translator::SetDst1(const InstOperand& operand, const IR::U1& value) {
     }
 }
 
+// PocketOberon: a whole-register write to EXEC (s_mov_b32/b64 exec, ...). EXEC is kept per thread,
+// so each thread takes its own lane's bit; lanes outside a 32-bit half that is not written keep EXEC.
+static IR::U1 ExecBitForLane(IR::IREmitter& ir, const IR::U32& lo, const IR::U32* hi, bool write_hi_only) {
+    const IR::U32 lane{ir.LaneId()};
+    const IR::U1 low_lane{ir.ILessThan(lane, ir.Imm32(32U), false)};
+    const IR::U32 bit_index{ir.BitwiseAnd(lane, ir.Imm32(31U))};
+    const auto bit_of = [&](const IR::U32& word) {
+        return ir.INotEqual(ir.BitFieldExtract(word, bit_index, ir.Imm32(1U)), ir.Imm32(0U));
+    };
+    if (hi != nullptr) {
+        return IR::U1{ir.Select(low_lane, bit_of(lo), bit_of(*hi))};
+    }
+    if (write_hi_only) {
+        return IR::U1{ir.Select(low_lane, ir.GetExec(), bit_of(lo))};
+    }
+    return IR::U1{ir.Select(low_lane, bit_of(lo), ir.GetExec())};
+}
+
 void Translator::SetDst(const InstOperand& operand, const IR::U32F32& value) {
     IR::U32F32 result = value;
     if (value.Type() == IR::Type::F32) {
@@ -949,6 +967,12 @@ void Translator::SetDst(const InstOperand& operand, const IR::U32F32& value) {
         return ir.SetVccHi(result);
     case OperandField::M0:
         return ir.SetM0(result);
+    case OperandField::ExecLo:
+    case OperandField::ExecHi: {
+        const IR::U32 word{result.Type() == IR::Type::F32 ? ir.BitCast<IR::U32>(IR::F32{result})
+                                                          : IR::U32{result}};
+        return ir.SetExec(ExecBitForLane(ir, word, nullptr, operand.field == OperandField::ExecHi));
+    }
     default:
         UNREACHABLE_MSG("Unknown field {}", u32(operand.field));
     }
@@ -1045,6 +1069,8 @@ void Translator::SetDst64(const InstOperand& operand, const IR::U64F64& value_ra
         return ir.SetVccHi(hi);
     case OperandField::VccHi:
         UNREACHABLE();
+    case OperandField::ExecLo:
+        return ir.SetExec(ExecBitForLane(ir, lo, &hi, false));
     case OperandField::M0:
         break;
     default:
