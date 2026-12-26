@@ -88,6 +88,12 @@ struct ImageInfo {
 
     VAddr stencil_addr{};
     u32 stencil_size{};
+
+    /// PocketOberon (texture quality, from bbport): the guest's largest levels left out of the
+    /// host image. guest_address, guest_size and the remaining levels' layout stay the guest's.
+    u8 skip_levels{};
+    /// This image without its `skip` largest levels.
+    ImageInfo Reduced(u32 skip) const;
 };
 
 } // namespace VideoCore

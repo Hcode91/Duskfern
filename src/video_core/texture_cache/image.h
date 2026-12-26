@@ -150,6 +150,9 @@ public:
     BlitHelper* blit_helper;
     Common::SlotVector<ImageView>* slot_image_views;
     ImageInfo info;
+    /// PocketOberon: the guest's description of the image. Differs from `info` only for a
+    /// texture made without its largest levels (info.skip_levels != 0).
+    ImageInfo guest_info;
     vk::ImageAspectFlags aspect_mask = vk::ImageAspectFlagBits::eColor;
     vk::SampleCountFlags supported_samples = vk::SampleCountFlagBits::e1;
     ImageFlagBits flags = ImageFlagBits::Dirty;

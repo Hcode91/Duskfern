@@ -336,6 +336,13 @@ private:
     bool readback_linear_images;
     PageTable page_table;
     std::mutex mutex;
+
+    /// PocketOberon texture quality: how many of the largest levels to leave out of a new
+    /// texture, and the view adjustment for such textures.
+    u32 SkipLevelsFor(const ImageDesc& desc);
+    static void AdjustView(const Image& image, ImageViewInfo& view);
+    /// Addresses whose textures are kept whole: used other than as a sampled texture.
+    std::unordered_set<VAddr> whole_textures;
     struct MetaDataInfo {
         enum class Type {
             CMask,
