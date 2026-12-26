@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdio>
+
 #include "common/serdes.h"
 #include "core/emulator_settings.h"
 #include "shader_recompiler/frontend/fetch_shader.h"
@@ -299,6 +301,14 @@ void PipelineCache::WarmUp() {
         return;
     }
 
+#ifdef ENABLE_BACHATA_RUNTIME
+    // Cached Shader::Info / pipeline keys can embed guest pointers. Reloading
+    // them under FEX SIGSEGVs the host (Driveclub CUSA00093: read 0x6fc40c3ee0
+    // immediately after swapchain + ImGui init). Compile on demand instead.
+    std::fprintf(stderr, "BACHATA_PIPELINE_WARMUP_SKIP\n");
+    return;
+#endif
+
     Storage::DataBase::Instance().Open();
 
     // Check if cache is compatible
@@ -423,6 +433,9 @@ bool PersistentSrtInfo::Deserialize(Serialization::Archive& ar) {
     if (walker_func_size) {
         walker_func = RegisterWalkerCode(ar.CurrPtr(), walker_func_size);
         ar.Advance(walker_func_size);
+        if (!walker_func) {
+            return false;
+        }
     }
 
     return true;

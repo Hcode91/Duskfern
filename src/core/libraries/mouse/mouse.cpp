@@ -79,19 +79,28 @@ int PS4_SYSV_ABI sceMouseMbusInit() {
 
 int PS4_SYSV_ABI sceMouseOpen(Libraries::UserService::OrbisUserServiceUserId userId, s32 type,
                               s32 index, OrbisMouseOpenParam* pParam) {
-    LOG_WARNING(Lib_Mouse, "(DUMMY) called, uid: {}, type: {}, index: {}", userId, type, index);
+    OrbisMouseOpenParam default_param{};
+    pParam = const_cast<OrbisMouseOpenParam*>(ResolveMouseOpenParam(pParam, default_param));
+    LOG_WARNING(Lib_Mouse, "(DUMMY) called, uid: {}, type: {}, index: {}, flag: {}", userId, type,
+                index, static_cast<u32>(pParam->flag));
     auto u = UserManagement.GetUserByID(userId);
-    if (!u || type != 0 || index < 0 || index > 1) {
-        LOG_ERROR(Lib_Mouse, "invalid argument");
+    if (!u) {
+        LOG_ERROR(Lib_Mouse, "invalid argument: unknown user {}", userId);
         return ORBIS_MOUSE_ERROR_INVALID_ARG;
     }
-    MouseOpenBehaviour mouse_mode = pParam ? pParam->flag : MouseOpenBehaviour::Normal;
-    bool merged_mode = True(mouse_mode & MouseOpenBehaviour::Merged);
-    if (merged_mode && index != 0) {
+    if (index < 0 || index > 1) {
+        LOG_ERROR(Lib_Mouse, "invalid argument: index {}", index);
+        return ORBIS_MOUSE_ERROR_INVALID_ARG;
+    }
+    if (static_cast<u8>(pParam->flag) > 1) {
+        LOG_ERROR(Lib_Mouse, "invalid argument: flag {}", static_cast<u32>(pParam->flag));
+        return ORBIS_MOUSE_ERROR_INVALID_ARG;
+    }
+    if (pParam->flag == MouseOpenBehaviour::Merged && index != 0) {
         LOG_ERROR(Lib_Mouse, "Only one mouse can be opened in merged mode!");
         return ORBIS_MOUSE_ERROR_ALREADY_OPENED;
     }
-    g_is_merged_mode = merged_mode;
+    g_is_merged_mode = pParam->flag == MouseOpenBehaviour::Merged;
     if (mouse_handles[index] != -1) {
         LOG_ERROR(Lib_Mouse, "already opened");
         return ORBIS_MOUSE_ERROR_ALREADY_OPENED;

@@ -91,15 +91,22 @@ static auto UserPaths = [] {
         // If it doesn't exist, use the standard path for the platform instead.
         // NOTE: On Windows we currently just create the portable directory instead.
 #ifdef __APPLE__
-        user_dir =
-            std::filesystem::path(getenv("HOME")) / "Library" / "Application Support" / "shadPS4";
+        const char* home = getenv("HOME");
+        if (home != nullptr && home[0] != '\0') {
+            user_dir =
+                std::filesystem::path(home) / "Library" / "Application Support" / "shadPS4";
+        }
 #elif defined(__linux__)
         const char* xdg_data_home = getenv("XDG_DATA_HOME");
+        const char* home = getenv("HOME");
         if (xdg_data_home != nullptr && strlen(xdg_data_home) > 0) {
             user_dir = std::filesystem::path(xdg_data_home) / "shadPS4";
-        } else {
-            user_dir = std::filesystem::path(getenv("HOME")) / ".local" / "share" / "shadPS4";
+        } else if (home != nullptr && home[0] != '\0') {
+            user_dir = std::filesystem::path(home) / ".local" / "share" / "shadPS4";
         }
+        // Neither XDG_DATA_HOME nor HOME is set (e.g. an Android app process): keep the
+        // portable user_dir candidate. Constructing a path from a null pointer here used
+        // to crash the library at static-init time, which killed the whole app on dlopen.
 #elif _WIN32
         TCHAR appdata[MAX_PATH] = {0};
         SHGetFolderPath(NULL, CSIDL_APPDATA, NULL, 0, appdata);
@@ -110,7 +117,11 @@ static auto UserPaths = [] {
     std::unordered_map<PathType, fs::path> paths;
 
     const auto create_path = [&](PathType shad_path, const fs::path& new_path) {
-        std::filesystem::create_directory(new_path);
+        // Non-throwing: when the base directory is unavailable or unwritable (e.g. an
+        // Android app process without HOME), static init must still succeed so the library
+        // loads; callers that need a real directory check existence themselves.
+        std::error_code ec;
+        std::filesystem::create_directory(new_path, ec);
         paths.insert_or_assign(shad_path, new_path);
     };
 

@@ -6,11 +6,18 @@
 #include "core/memory.h"
 #include "shader_recompiler/runtime_info.h"
 #include "video_core/amdgpu/liverpool.h"
+#include "common/alignment.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
+#include "video_core/renderer_vulkan/readconst_snapshot_diag.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_hle.h"
+
+#include <array>
+#include <bit>
+
+#include <vk_mem_alloc.h>
 #include "video_core/texture_cache/image_view.h"
 #include "video_core/texture_cache/texture_cache.h"
 
@@ -231,6 +238,7 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
     }
 
     ResetBindings();
+    RetireIsolatedReadConstSnapshots();
 }
 
 void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u32 stride,
@@ -268,17 +276,6 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
         std::tie(count_buffer, count_base) = buffer_cache.ObtainBuffer(count_address, 4, false);
     }
 
-    if (auto barrier = buffer->GetBarrier(vk::AccessFlagBits2::eIndirectCommandRead,
-                                          vk::PipelineStageFlagBits2::eDrawIndirect)) {
-        buffer_barriers.emplace_back(*barrier);
-    }
-    if (count_buffer) {
-        if (auto barrier = count_buffer->GetBarrier(vk::AccessFlagBits2::eIndirectCommandRead,
-                                                    vk::PipelineStageFlagBits2::eDrawIndirect)) {
-            buffer_barriers.emplace_back(*barrier);
-        }
-    }
-
     pipeline->BindResources(set_writes, buffer_barriers, push_data);
     UpdateDynamicState(pipeline, is_indexed);
     scheduler.BeginRendering(state);
@@ -310,6 +307,7 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
     }
 
     ResetBindings();
+    RetireIsolatedReadConstSnapshots();
 }
 
 void Rasterizer::DispatchDirect() {
@@ -358,11 +356,6 @@ void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
     }
 
     const auto [buffer, base] = buffer_cache.ObtainBuffer(address + offset, size, false);
-
-    if (auto barrier = buffer->GetBarrier(vk::AccessFlagBits2::eIndirectCommandRead,
-                                          vk::PipelineStageFlagBits2::eDrawIndirect)) {
-        buffer_barriers.emplace_back(*barrier);
-    }
 
     scheduler.EndRendering();
     pipeline->BindResources(set_writes, buffer_barriers, push_data);
@@ -618,7 +611,22 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Binding
         const u32 alignment =
             is_storage ? instance.StorageMinAlignment() : instance.UniformMinAlignment();
         // Buffer is not from the cache, either a special buffer or unbound.
-        if (!buffer_id) {
+        if (ShouldIsolateReadConstBuffer(stage.pgm_hash, stage.stage, desc.used_as_readconst,
+                                         desc.is_written) &&
+            vsharp.base_address != 0 && size > 0) {
+            auto isolated = IsolateReadConstGuestBuffer(vsharp.base_address, size);
+            buffer_infos.emplace_back(isolated->Handle(), 0, size);
+            buffer_barriers.emplace_back(vk::BufferMemoryBarrier2{
+                .srcStageMask = vk::PipelineStageFlagBits2::eHost,
+                .srcAccessMask = vk::AccessFlagBits2::eHostWrite,
+                .dstStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+                .dstAccessMask = vk::AccessFlagBits2::eShaderRead,
+                .buffer = isolated->Handle(),
+                .offset = 0,
+                .size = size,
+            });
+            isolated_readconst_buffers.push_back(std::move(isolated));
+        } else if (!buffer_id) {
             if (desc.buffer_type == Shader::BufferType::GdsBuffer) {
                 const auto* gds_buf = buffer_cache.GetGdsBuffer();
                 buffer_infos.emplace_back(gds_buf->Handle(), 0, gds_buf->SizeBytes());
@@ -676,6 +684,72 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Binding
         set_write.pBufferInfo = &buffer_infos.back();
         ++binding.buffer;
     }
+}
+
+std::unique_ptr<VideoCore::Buffer> Rasterizer::IsolateReadConstGuestBuffer(VAddr addr, u64 size) {
+    const u64 alloc_size = std::max<u64>(size, instance.NonCoherentAtomSize());
+    auto isolated = std::make_unique<VideoCore::Buffer>(instance, scheduler, VideoCore::MemoryUsage::Upload,
+                                                        addr, VideoCore::AllFlags, alloc_size);
+    ASSERT_MSG(!isolated->mapped_data.empty(),
+               "ReadConst snapshot buffer is not host-visible");
+    const auto* src = reinterpret_cast<const u8*>(addr);
+    std::memcpy(isolated->mapped_data.data(), src, size);
+    if (size < alloc_size) {
+        std::memset(isolated->mapped_data.data() + size, 0, alloc_size - size);
+    }
+    if (!isolated->is_coherent) {
+        const VkDeviceSize flush_size =
+            Common::AlignUp(alloc_size, instance.NonCoherentAtomSize());
+        const VkResult flush_result =
+            vmaFlushAllocation(instance.GetAllocator(), isolated->buffer.allocation, 0, flush_size);
+        ASSERT_MSG(flush_result == VK_SUCCESS, "vmaFlushAllocation failed: {}",
+                   vk::to_string(vk::Result{flush_result}));
+    }
+
+    ++isolated_readconst_hits;
+    if (isolated_readconst_hits <= 16 || (isolated_readconst_hits % 120) == 0) {
+        u32 checksum = 0;
+        const u32 dword_count = static_cast<u32>(size / 4);
+        const auto* dwords = reinterpret_cast<const u32*>(src);
+        for (u32 i = 0; i < dword_count; ++i) {
+            checksum ^= dwords[i] + i * 0x9e3779b9u;
+        }
+        LOG_WARNING(Render_Vulkan,
+                    "READCONST_SNAPSHOT hit={} addr={:#x} size={:#x} coherent={} checksum={:#010x}",
+                    isolated_readconst_hits, addr, size, isolated->is_coherent, checksum);
+        const ReadConstFloatStats float_stats =
+            ClassifyReadConstFloats(std::span{dwords, dword_count});
+        std::array<float, 8> head{};
+        for (u32 i = 0; i < std::min<u32>(head.size(), dword_count); ++i) {
+            head[i] = std::bit_cast<float>(dwords[i]);
+        }
+        // DSR's skinned VS divides the runtime vertex index by a per-frame
+        // divisor read from const dwords 152..155 (rcp-based integer division
+        // emulation feeding the x80-stride fetch address). Export them raw so
+        // idle-vs-walk divisor values can be compared offline.
+        std::array<u32, 5> div{};
+        const bool have_div = dword_count >= 157;
+        if (have_div) {
+            std::memcpy(div.data(), dwords + 152, div.size() * sizeof(u32));
+        }
+        LOG_WARNING(Render_Vulkan,
+                    "READCONST_FLOATS hit={} floats={} nan={} inf={} denorm={} huge1e4={} "
+                    "maxabs={:.6g} head=[{:.4g},{:.4g},{:.4g},{:.4g},{:.4g},{:.4g},{:.4g},{:.4g}] "
+                    "div152=[{:#010x},{:#010x},{:#010x},{:#010x},{:#010x}]",
+                    isolated_readconst_hits, dword_count, float_stats.nan_count,
+                    float_stats.inf_count, float_stats.denorm_count, float_stats.huge_count,
+                    float_stats.max_abs, head[0], head[1], head[2], head[3], head[4], head[5],
+                    head[6], head[7], div[0], div[1], div[2], div[3], div[4]);
+    }
+    return isolated;
+}
+
+void Rasterizer::RetireIsolatedReadConstSnapshots() {
+    if (isolated_readconst_buffers.empty()) {
+        return;
+    }
+    scheduler.Finish();
+    isolated_readconst_buffers.clear();
 }
 
 void Rasterizer::BindTextures(const Shader::Info& stage, Shader::Backend::Bindings& binding) {

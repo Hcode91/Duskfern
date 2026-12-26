@@ -24,6 +24,7 @@
 #include "core/libraries/ime/ime_dialog.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/libc_internal/libc_internal.h"
+#include "core/libraries/jpeg/jpegdec.h"
 #include "core/libraries/libpng/pngdec.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/mouse/mouse.h"
@@ -119,6 +120,7 @@ void InitHLELibs(Core::Loader::SymbolsResolver* sym) {
     Libraries::ScreenShot::RegisterLib(sym);
     Libraries::AppContent::RegisterLib(sym);
     Libraries::PngDec::RegisterLib(sym);
+    Libraries::JpegDec::RegisterLib(sym);
     Libraries::PlayGo::RegisterLib(sym);
     Libraries::PlayGo::Dialog::RegisterLib(sym);
     Libraries::Random::RegisterLib(sym);

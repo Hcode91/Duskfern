@@ -9,6 +9,8 @@
 #include "core/libraries/disc_map/disc_map.h"
 #include "core/libraries/font/font.h"
 #include "core/libraries/font/fontft.h"
+#include "core/libraries/fios2/fios2.h"
+#include "core/libraries/jpeg/jpegdec.h"
 #include "core/libraries/jpeg/jpegenc.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
@@ -18,6 +20,7 @@
 #include "core/libraries/ngs2/ngs2.h"
 #include "core/libraries/rtc/rtc.h"
 #include "core/libraries/sysmodule/sysmodule_error.h"
+#include "core/libraries/sysmodule/fios2_module_choice.h"
 #include "core/libraries/sysmodule/sysmodule_internal.h"
 #include "core/libraries/sysmodule/sysmodule_table.h"
 #include "core/libraries/system_gesture/system_gesture.h"
@@ -129,6 +132,47 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
     }
 
     s32 start_result = 0;
+    // Fios2 has opposite failure modes per title. Bloodborne ships
+    // libSceFios2.prx, but that LLE path opens menu assets without reading
+    // them and the guest later hits sceKernelDebugRaiseException(0xa002000a)
+    // on EzWorkPool after a "Stall during rendering". CUSA00223 blocks
+    // forever on the async HLE path (its engine drives Fios from an internal
+    // thread and never observes the inline op completion). Prefer a shipped
+    // or staged LLE module; sys_modules/<serial>/libSceFios2.use-hle forces
+    // HLE back (Android seeds this for CUSA00900).
+    if (index == 3) {
+        const auto& fios_dir = EmulatorSettings.GetSysModulesDir() / game_info->GameSerial();
+        const auto& staged_sprx = fios_dir / "libSceFios2.sprx";
+        const auto& game_prx = mnt->GetHostPath("/app0/sce_module/libSceFios2.prx");
+        const auto choice = DecideFios2Module(std::filesystem::exists(staged_sprx),
+                                              std::filesystem::exists(fios_dir / "libSceFios2.use-hle"),
+                                              std::filesystem::exists(game_prx));
+        if (choice != Fios2ModuleChoice::Hle) {
+            const auto& lle_path = choice == Fios2ModuleChoice::StagedLle ? staged_sprx : game_prx;
+            LOG_INFO(Loader, "Loading libSceFios2 LLE from {}", lle_path.string());
+            s32 handle = linker->LoadAndStartModule(lle_path, argc, argv, &start_result);
+            if (handle >= 0) {
+                mod.handle = handle;
+                mod.is_loaded++;
+                if (res_out != nullptr) {
+                    *res_out = start_result;
+                }
+                return ORBIS_OK;
+            }
+            LOG_ERROR(Lib_SysModule, "Failed to load LLE libSceFios2 from {}, falling back to HLE",
+                      lle_path.string());
+        }
+        LOG_INFO(Lib_SysModule, "Using HLE libSceFios2 for {}", game_info->GameSerial());
+        Fios2::RegisterLib(&linker->GetHLESymbols());
+        linker->RelocateAllImports();
+        static s32 fios_stub_handle = 90;
+        mod.handle = fios_stub_handle++;
+        mod.is_loaded++;
+        if (res_out != nullptr) {
+            *res_out = ORBIS_OK;
+        }
+        return ORBIS_OK;
+    }
     // Most of the logic the actual module has here is to get the correct location of this module.
     // Since we only care about a small subset of LLEs, we can simplify this logic.
     if ((mod.flags & OrbisSysmoduleModuleInternalFlags::IsGame) != 0) {
@@ -214,7 +258,7 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
             {{"libSceNgs2.sprx", &Libraries::Ngs2::RegisterLib},
              {"libSceUlt.sprx", nullptr},
              {"libSceRtc.sprx", &Libraries::Rtc::RegisterLib},
-             {"libSceJpegDec.sprx", nullptr},
+             {"libSceJpegDec.sprx", &Libraries::JpegDec::RegisterLib},
              {"libSceJpegEnc.sprx", &Libraries::JpegEnc::RegisterLib},
              {"libScePngEnc.sprx", &Libraries::PngEnc::RegisterLib},
              {"libSceJson.sprx", nullptr},

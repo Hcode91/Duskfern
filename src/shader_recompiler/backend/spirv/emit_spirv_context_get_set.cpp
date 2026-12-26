@@ -239,9 +239,15 @@ void EmitSetAttribute(EmitContext& ctx, IR::Attribute attr, Id value, u32 elemen
         return op_store(
             ctx.OpAccessChain(ctx.output_f32, ctx.output_position, ctx.ConstU32(element)));
     case IR::Attribute::ClipDistance:
+        if (!Sirit::ValidId(ctx.clip_distances) || element >= ctx.clip_distance_count) {
+            return;
+        }
         return op_store(
             ctx.OpAccessChain(ctx.output_f32, ctx.clip_distances, ctx.ConstU32(element)));
     case IR::Attribute::CullDistance:
+        if (!Sirit::ValidId(ctx.cull_distances) || element >= ctx.cull_distance_count) {
+            return;
+        }
         return op_store(
             ctx.OpAccessChain(ctx.output_f32, ctx.cull_distances, ctx.ConstU32(element)));
     case IR::Attribute::PointSize:
@@ -344,6 +350,18 @@ static Id EmitLoadBufferB32xN(EmitContext& ctx, IR::Inst* inst, u32 handle, Id a
     return result;
 }
 
+template <u32 N>
+static Id EmitLoadBufferF32xN(EmitContext& ctx, IR::Inst* inst, u32 handle, Id address) {
+    if (ctx.profile.needs_bit_preserving_buffer0_loads && handle == 0) {
+        const auto [u32_id, u32_ptr] = ctx.buffers[handle].Alias(PointerType::U32);
+        if (Sirit::ValidId(u32_id)) {
+            const Id raw = EmitLoadBufferB32xN<N, PointerType::U32>(ctx, inst, handle, address);
+            return ctx.OpBitcast(ctx.F32[N], raw);
+        }
+    }
+    return EmitLoadBufferB32xN<N, PointerType::F32>(ctx, inst, handle, address);
+}
+
 Id EmitLoadBufferU8(EmitContext& ctx, IR::Inst* inst, u32 handle, Id address) {
     const auto& spv_buffer = ctx.buffers[handle];
     if (const Id offset = spv_buffer.Offset(PointerSize::B8); Sirit::ValidId(offset)) {
@@ -394,19 +412,19 @@ Id EmitLoadBufferU64(EmitContext& ctx, IR::Inst* inst, u32 handle, Id address) {
 }
 
 Id EmitLoadBufferF32(EmitContext& ctx, IR::Inst* inst, u32 handle, Id address) {
-    return EmitLoadBufferB32xN<1, PointerType::F32>(ctx, inst, handle, address);
+    return EmitLoadBufferF32xN<1>(ctx, inst, handle, address);
 }
 
 Id EmitLoadBufferF32x2(EmitContext& ctx, IR::Inst* inst, u32 handle, Id address) {
-    return EmitLoadBufferB32xN<2, PointerType::F32>(ctx, inst, handle, address);
+    return EmitLoadBufferF32xN<2>(ctx, inst, handle, address);
 }
 
 Id EmitLoadBufferF32x3(EmitContext& ctx, IR::Inst* inst, u32 handle, Id address) {
-    return EmitLoadBufferB32xN<3, PointerType::F32>(ctx, inst, handle, address);
+    return EmitLoadBufferF32xN<3>(ctx, inst, handle, address);
 }
 
 Id EmitLoadBufferF32x4(EmitContext& ctx, IR::Inst* inst, u32 handle, Id address) {
-    return EmitLoadBufferB32xN<4, PointerType::F32>(ctx, inst, handle, address);
+    return EmitLoadBufferF32xN<4>(ctx, inst, handle, address);
 }
 
 Id EmitLoadBufferFormatF32(EmitContext& ctx, IR::Inst* inst, u32 handle, Id address) {
