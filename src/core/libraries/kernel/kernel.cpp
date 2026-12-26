@@ -262,6 +262,13 @@ void* PS4_SYSV_ABI sceKernelGetSanitizerNewReplaceExternal() {
 
 // Same as above for the malloc replacement hook (libc.prx asks for it while starting;
 // R-GEAR CUSA34113 dereferenced the ENOSYS fallback and crashed).
+// libunwind asks whether a frame's return address is the kernel's signal trampoline. Guest code
+// never returns through one here. Unresolved, the call returned -ENOSYS, which reads as "yes",
+// so exception unwinding treated ordinary frames as signal frames.
+s32 PS4_SYSV_ABI KernelIsSignalReturn(u64 /*pc*/) {
+    return 0;
+}
+
 void* PS4_SYSV_ABI sceKernelGetSanitizerMallocReplaceExternal() {
     LOG_TRACE(Kernel, "(STUBBED) sanitizer disabled, returning nullptr");
     return nullptr;
@@ -572,6 +579,7 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
                  sceKernelGetSanitizerNewReplaceExternal);
     LIB_FUNCTION("py6L8jiVAN8", "libkernel", 1, "libkernel",
                  sceKernelGetSanitizerMallocReplaceExternal);
+    LIB_FUNCTION("crb5j7mkk1c", "libkernel", 1, "libkernel", KernelIsSignalReturn);
 }
 
 } // namespace Libraries::Kernel
