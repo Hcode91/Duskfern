@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <chrono>
 #include <ctime>
 #include <thread>
 
@@ -24,6 +25,34 @@
 #include <sys/resource.h>
 #include <sys/time.h>
 #include <unistd.h>
+#endif
+
+#ifndef _WIN32
+namespace {
+// The local time zone at a UTC instant: total offset east of UTC (DST included) and the DST part.
+// Both time conversions use this, so libc's mktime/localtime (which call them back and forth and
+// expect them to agree) always see the same rules.
+struct ZoneAt {
+    s64 offset;
+    s64 save;
+};
+
+ZoneAt ZoneInfoAt(s64 utc) {
+    try {
+#if defined(__APPLE__) || defined(__FreeBSD__)
+        const auto* zone = date::current_zone();
+        const auto info = zone->get_info(date::sys_seconds{std::chrono::seconds{utc}});
+#else
+        const auto* zone = std::chrono::current_zone();
+        const auto info = zone->get_info(std::chrono::sys_seconds{std::chrono::seconds{utc}});
+#endif
+        return {static_cast<s64>(info.offset.count()),
+                static_cast<s64>(std::chrono::duration_cast<std::chrono::seconds>(info.save).count())};
+    } catch (...) {
+        return {0, 0};
+    }
+}
+} // namespace
 #endif
 
 namespace Libraries::Kernel {
@@ -457,20 +486,52 @@ s32 PS4_SYSV_ABI sceKernelGettimezone(OrbisKernelTimezone* tz) {
 }
 
 s32 PS4_SYSV_ABI sceKernelConvertLocaltimeToUtc(time_t param_1, int64_t param_2, time_t* seconds,
-                                                OrbisKernelTimezone* timezone, s32* dst_seconds) {
-    LOG_INFO(Kernel, "called");
-    if (timezone) {
-        sceKernelGettimezone(timezone);
-        param_1 -= (timezone->tz_minuteswest + timezone->tz_dsttime) * 60;
-        if (seconds) {
-            *seconds = param_1;
-        }
-        if (dst_seconds) {
-            *dst_seconds = timezone->tz_dsttime * 60;
-        }
-    } else {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+                                                OrbisTimesec* st, s32* dst_seconds) {
+    // The fourth argument is an OrbisTimesec like sceKernelConvertUtcToLocaltime's, not a timezone:
+    // the game's libc.prx (mktime) compares st->west_sec with the one localtime returns, uses
+    // st->dst_sec as the DST flag, and strftime's %z prints west_sec (+ dst_seconds) as the
+    // offset east of UTC. *dst_seconds is the zone's DST shift, which mktime applies when tm_isdst
+    // disagrees with the date. Filling it as a {minuteswest, dsttime} pair left west_sec/dst_sec as
+    // stack garbage, so mktime and localtime never agreed and Unity's time zone scan never ended.
+    LOG_TRACE(Kernel, "called");
+#ifdef _WIN32
+    OrbisKernelTimezone tz{};
+    sceKernelGettimezone(&tz);
+    const s64 dst = tz.tz_dsttime ? 3600 : 0;
+    const s64 offset = -static_cast<s64>(tz.tz_minuteswest) * 60;
+    if (seconds) {
+        *seconds = param_1 - offset - dst;
     }
+    if (st) {
+        st->t = param_1 - offset - dst;
+        st->west_sec = static_cast<u32>(offset);
+        st->dst_sec = static_cast<u32>(dst);
+    }
+    if (dst_seconds) {
+        *dst_seconds = static_cast<s32>(dst ? dst : 3600);
+    }
+#else
+    // Exact inverse of sceKernelConvertUtcToLocaltime for the same zone rules.
+    const ZoneAt guess = ZoneInfoAt(param_1);
+    const ZoneAt at = ZoneInfoAt(param_1 - guess.offset);
+    const s64 utc = param_1 - at.offset;
+    if (seconds) {
+        *seconds = utc;
+    }
+    if (st) {
+        st->t = utc;
+        st->west_sec = static_cast<u32>(at.offset - at.save);
+        st->dst_sec = static_cast<u32>(at.save);
+    }
+    if (dst_seconds) {
+        // The zone's DST shift even outside summer (mktime with tm_isdst=1 in winter moves by it).
+        s64 shift = at.save;
+        if (shift == 0) {
+            shift = ZoneInfoAt(utc + 182 * 86400).save;
+        }
+        *dst_seconds = static_cast<s32>(shift);
+    }
+#endif
     return ORBIS_OK;
 }
 
@@ -503,24 +564,18 @@ s32 PS4_SYSV_ABI sceKernelConvertUtcToLocaltime(time_t time, time_t* local_time,
         *dst_sec = res == TIME_ZONE_ID_DAYLIGHT ? -_dstbias : 0;
     }
 #else
-#if defined(__APPLE__) || defined(__FreeBSD__)
-    // std::chrono::current_zone() not available yet.
-    const auto* time_zone = date::current_zone();
-#else
-    const auto* time_zone = std::chrono::current_zone();
-#endif // __APPLE__
-    auto info = time_zone->get_info(std::chrono::system_clock::now());
-
-    *local_time = info.offset.count() + info.save.count() * 60 + time;
+    // Rules at the given time, not now; the offset already includes DST.
+    const ZoneAt at = ZoneInfoAt(time);
+    *local_time = time + at.offset;
 
     if (st != nullptr) {
         st->t = time;
-        st->west_sec = info.offset.count();
-        st->dst_sec = info.save.count() * 60;
+        st->west_sec = static_cast<u32>(at.offset - at.save);
+        st->dst_sec = static_cast<u32>(at.save);
     }
 
     if (dst_sec != nullptr) {
-        *dst_sec = info.save.count() * 60;
+        *dst_sec = static_cast<u64>(at.save);
     }
 #endif // _WIN32
 
