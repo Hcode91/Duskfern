@@ -244,19 +244,36 @@ static void RegisterAotModule(Module* module) {
 void Linker::GenerateAotCaches() {
     const auto game_dir = m_modules[0]->file.parent_path();
     std::vector<std::filesystem::path> extra;
-    std::error_code ec;
-    for (auto it = std::filesystem::recursive_directory_iterator(game_dir, ec);
-         !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
-        if (!it->is_regular_file(ec)) continue;
-        auto ext = it->path().extension().string();
+    const auto consider = [&](const std::filesystem::path& path) {
+        auto ext = path.extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (ext != ".prx" && ext != ".sprx") continue;
-        const auto name = it->path().filename();
-        bool loaded = false;
-        for (const auto& m : m_modules) loaded |= m->file.filename() == name;
-        if (!loaded) extra.push_back(it->path());
+        if (ext != ".prx" && ext != ".sprx") return;
+        const auto name = path.filename();
+        for (const auto& m : m_modules) {
+            if (m->file.filename() == name) return;
+        }
+        for (const auto& e : extra) {
+            if (e.filename() == name) return;
+        }
+        extra.push_back(path);
+    };
+    // sce_module first (libc.prx, libSceFios2.prx ...): the game loads these itself at start.
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator(game_dir / "sce_module", ec)) {
+        consider(entry.path());
     }
+    // Then anything else in the game folder (skipping folders shared storage refuses).
+    ec.clear();
+    auto it = std::filesystem::recursive_directory_iterator(
+        game_dir, std::filesystem::directory_options::skip_permission_denied, ec);
+    while (!ec && it != std::filesystem::recursive_directory_iterator()) {
+        std::error_code entry_ec;
+        if (it->is_regular_file(entry_ec)) consider(it->path());
+        it.increment(ec);
+    }
+    if (ec) LOG_WARNING(Core_Linker, "AOT: game folder scan stopped early: {}", ec.message());
+    LOG_INFO(Core_Linker, "AOT: {} more modules to translate", extra.size());
     for (const auto& path : extra) {
         LOG_INFO(Core_Linker, "AOT: also translating {}", path.string());
         const s32 handle = LoadModule(path, true);

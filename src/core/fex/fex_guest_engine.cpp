@@ -1936,8 +1936,17 @@ bool HandleCodeCacheFault(void* address) noexcept {
       const auto begin = reinterpret_cast<std::uintptr_t>(code.CodeBuffer.data());
       if (fault < begin || fault >= begin + code.CodeBuffer.size_bytes()) continue;
       std::scoped_lock finalize {aot.FinalizeMutex};
+      // Load the not-yet-loaded pages around the fault together (up to 256 KB): one fault and
+      // one mapping per group instead of per 4 KB page, which kept the core busy and split the
+      // code into thousands of separate mappings.
+      constexpr size_t Window = 64;
       const size_t page = (fault - begin) / FEXCore::Utils::FEX_PAGE_SIZE;
-      auto range = aot.Context->GetCodeCache().SelectCodeRangeToFinalize(code, page, page + 1);
+      const size_t pages = code.NumPages();
+      size_t first = page;
+      size_t last = page + 1;
+      while (first > 0 && page - first < Window / 2 && !code.LoadedPages[first - 1]) --first;
+      while (last < pages && last - first < Window && !code.LoadedPages[last]) ++last;
+      auto range = aot.Context->GetCodeCache().SelectCodeRangeToFinalize(code, first, last);
       if (!range.empty()) aot.Context->GetCodeCache().FinalizeCodePages(code, range);
       return true;
     }
@@ -1989,8 +1998,15 @@ int AotGenerate() {
 
   const uint64_t maxInst = std::max<int64_t>(1, FEXCore::Config::Get_MAXINST());
   int failures = 0;
+  // Progress counts every address to translate: known functions plus recorded blocks.
   size_t totalFunctions = 0;
-  for (const auto* module : modules) totalFunctions += module->FunctionOffsets.size();
+  for (const auto* module : modules) {
+    std::set<std::uint64_t> all {module->FunctionOffsets.begin(), module->FunctionOffsets.end()};
+    if (auto it = recorded.find(module->Info.FileId); it != recorded.end()) {
+      all.insert(it->second.begin(), it->second.end());
+    }
+    totalFunctions += all.size();
+  }
   size_t doneFunctions = 0;
 
   for (auto* modulePtr : modules) {
