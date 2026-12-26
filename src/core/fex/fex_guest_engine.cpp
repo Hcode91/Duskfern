@@ -260,6 +260,16 @@ public:
       FEXCore::Config::Load();
       FEXCore::Config::Set(FEXCore::Config::CONFIG_IS64BIT_MODE, "1");
       FEXCore::Config::Set(FEXCore::Config::CONFIG_DISABLETELEMETRY, "1");
+      // x86 keeps stores in program order for every kind of store, but FEX by default only
+      // orders plain integer loads/stores. Vector moves (MOVUPS/MOVDQU struct copies) and
+      // REP MOVS/STOS can then become visible to other threads before earlier stores. Unity's
+      // incremental GC marks while the game keeps running and relies on x86 ordering: it read
+      // an object whose header was not yet visible and crashed in GC_mark_from (Have a Nice
+      // Death, CUSA43438). Order those stores too. POCKETOBERON_FEX_FAST_TSO=1 turns it off.
+      if (std::getenv("POCKETOBERON_FEX_FAST_TSO") == nullptr) {
+        FEXCore::Config::Set(FEXCore::Config::CONFIG_VECTORTSOENABLED, "1");
+        FEXCore::Config::Set(FEXCore::Config::CONFIG_MEMCPYSETTSOENABLED, "1");
+      }
       const bool traceEnabled = std::getenv("BACHATA_FEX_TRACE") != nullptr;
       FEXCore::Config::Set(FEXCore::Config::CONFIG_X86DISASSEMBLE,
                            traceEnabled ? "1" : "0");
