@@ -1,0 +1,62 @@
+diff --git a/rpmalloc/rpmalloc.c b/rpmalloc/rpmalloc.c
+index 20ab541..59ac5c0 100644
+--- a/rpmalloc/rpmalloc.c
++++ b/rpmalloc/rpmalloc.c
+@@ -67,6 +67,7 @@ static DWORD fls_key;
+ #endif
+ #if PLATFORM_POSIX
+ #include <sys/mman.h>
++#include <fcntl.h>
+ #include <sched.h>
+ #include <unistd.h>
+ #include <pthread.h>
+@@ -185,7 +186,9 @@ madvise(caddr_t, size_t, int);
+ #define LARGE_PAGE_SIZE (1 << LARGE_PAGE_SIZE_SHIFT)
+ #define LARGE_PAGE_MASK (~((uintptr_t)LARGE_PAGE_SIZE - 1))
+ 
+-#define SPAN_SIZE (256 * 1024 * 1024)
++// Duskfern: 64 MB (one large page) instead of 256 MB. Every guest thread has its own heap with up
++// to three spans, and Android gives a process only 512 GB of addresses.
++#define SPAN_SIZE (64 * 1024 * 1024)
+ #define SPAN_MASK (~((uintptr_t)(SPAN_SIZE - 1)))
+ 
+ ////////////
+@@ -829,6 +832,19 @@ os_mmap(size_t size, size_t alignment, size_t* offset, size_t* mapped_size) {
+ 		} else {
+ 			rpmalloc_assert(ptr != 0, "Failed to map more virtual memory");
+ 		}
++#if PLATFORM_POSIX
++		// Duskfern: the caller usually crashes on the null pointer, so leave the reason behind.
++		int map_error = errno;
++		char statm[64] = {0};
++		int statm_fd = open("/proc/self/statm", O_RDONLY | O_CLOEXEC);
++		if (statm_fd >= 0) {
++			ssize_t got = read(statm_fd, statm, sizeof(statm) - 1);
++			(void)got;
++			close(statm_fd);
++		}
++		fprintf(stderr, "FEX allocator: could not map %zu MB, errno %d, statm (pages) %s\n", map_size >> 20,
++		        map_error, statm);
++#endif
+ 		return 0;
+ 	}
+ 	if (alignment) {
+@@ -837,8 +853,18 @@ os_mmap(size_t size, size_t alignment, size_t* offset, size_t* mapped_size) {
+ 			padding = alignment - padding;
+ 		rpmalloc_assert(padding <= alignment, "Internal failure in padding");
+ 		rpmalloc_assert(!(padding % 8), "Internal failure in padding");
++#if PLATFORM_POSIX
++		// Duskfern: give back what was mapped only to reach the alignment.
++		if (padding)
++			munmap(ptr, padding);
++		ptr = pointer_offset(ptr, padding);
++		if (alignment - padding)
++			munmap(pointer_offset(ptr, size), alignment - padding);
++		map_size = size;
++#else
+ 		ptr = pointer_offset(ptr, padding);
+ 		*offset = padding;
++#endif
+ 	}
+ 	*mapped_size = map_size;
+ #if ENABLE_STATISTICS
