@@ -38,6 +38,10 @@ public:
     ~TRP();
     bool Extract(const std::filesystem::path& trophyPath, std::string npCommId,
                  const std::filesystem::path& outputPath);
+    /// Without a trophy key only the pictures can be read; numbered placeholders stand in for the
+    /// encrypted names and grades.
+    bool ExtractIconsOnly(const std::filesystem::path& trophyPath,
+                          const std::filesystem::path& outputPath);
 
 private:
     bool ProcessPngEntry(Common::FS::IOFile& file, const TrpEntry& entry,

@@ -22,6 +22,7 @@
 #include "common/discord_rpc_handler.h"
 #endif
 #include "common/elf_info.h"
+#include "common/key_manager.h"
 #include "common/memory_patcher.h"
 #include "common/ntapi.h"
 #include "common/path_util.h"
@@ -39,6 +40,7 @@
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/np/np_trophy.h"
+#include "core/libraries/np/trophy_store.h"
 #include "core/libraries/save_data/save_backup.h"
 #include "core/linker.h"
 #include "core/memory.h"
@@ -197,7 +199,13 @@ std::map<s32, std::string> ExtractTrophies(std::string_view npbind_guest,
         // Extract the actual trophies if they're not extracted yet.
         const auto& trophy_output_dir =
             Common::FS::GetUserPath(Common::FS::PathType::TrophyDir) / np_comm_id;
-        if (!std::filesystem::exists(trophy_output_dir)) {
+        // A set of which only the pictures could be read is read again once there is a key.
+        const bool has_set = std::filesystem::exists(trophy_output_dir);
+        const bool icons_only = std::filesystem::exists(
+            trophy_output_dir / "Xml" / Libraries::Np::TrophyStore::IconsOnlyMarker);
+        const bool has_key = KeyManager::GetInstance()->HasKeys();
+        bool replaced_set = false;
+        if (!has_set || (icons_only && has_key)) {
             const std::string entry_guest = std::string(trophy_dir_guest) + "/" + entry.name;
             std::filesystem::path trp_source;
             std::filesystem::path temp_extract;
@@ -220,26 +228,47 @@ std::map<s32, std::string> ExtractTrophies(std::string_view npbind_guest,
                 LOG_ERROR(Loader, "Couldn't read trophy file {}", entry.name);
                 continue;
             }
-            TRP trp;
-            bool ok = trp.Extract(trp_source, np_comm_id, trophy_output_dir);
-            if (!ok) {
-                // if it's an update and doesn't contain trophies fallback to base
-                const auto base_source = mnt->GetHostPath(
-                    entry_guest, nullptr, Core::FileSys::MntPoints::HostPathType::Base);
-                if (!base_source.empty() && base_source != trp_source &&
-                    std::filesystem::is_regular_file(base_source)) {
-                    LOG_WARNING(Loader, "Retrying trophy extraction with base game file {}",
-                                base_source.string());
-                    ok = trp.Extract(base_source, np_comm_id, trophy_output_dir);
-                }
+            // An update may come without usable trophies; the base game then has them.
+            const auto base_source = mnt->GetHostPath(entry_guest, nullptr,
+                                                      Core::FileSys::MntPoints::HostPathType::Base);
+            std::vector<std::filesystem::path> sources{trp_source};
+            if (!base_source.empty() && base_source != trp_source &&
+                std::filesystem::is_regular_file(base_source)) {
+                sources.push_back(base_source);
             }
+            // Unpacked beside the final folder, so a failed attempt leaves the current set alone.
+            auto staging = trophy_output_dir;
+            staging += ".new";
+            TRP trp;
+            std::error_code ec;
+            const auto try_sources = [&](auto&& extract) {
+                return std::ranges::any_of(sources, [&](const auto& source) {
+                    std::filesystem::remove_all(staging, ec);
+                    return extract(source);
+                });
+            };
+            bool ok = has_key && try_sources([&](const auto& source) {
+                          return trp.Extract(source, np_comm_id, staging);
+                      });
+            if (!ok && !has_set) {
+                ok = try_sources(
+                    [&](const auto& source) { return trp.ExtractIconsOnly(source, staging); });
+            }
+            if (ok) {
+                std::filesystem::remove_all(trophy_output_dir, ec);
+                std::filesystem::rename(staging, trophy_output_dir, ec);
+                ok = !ec;
+                replaced_set = ok && has_set;
+            }
+            std::filesystem::remove_all(staging, ec);
             if (!temp_extract.empty()) {
-                std::error_code ec;
                 std::filesystem::remove(temp_extract, ec);
             }
             if (!ok) {
                 LOG_ERROR(Loader, "Couldn't extract trophy file {}", entry.name);
-                continue;
+                if (!has_set) {
+                    continue;
+                }
             }
         }
 
@@ -258,6 +287,10 @@ std::map<s32, std::string> ExtractTrophies(std::string_view npbind_guest,
                     LOG_ERROR(Loader, "Failed to copy {} to {}: {}", tropconf.string(),
                               user_trophy_file.string(), ec.message());
                 }
+            } else if (replaced_set &&
+                       !Libraries::Np::TrophyStore::CarryOverUnlocks(
+                           user_trophy_file, trophy_output_dir / "Xml" / "TROPCONF.XML")) {
+                LOG_ERROR(Loader, "Failed to update {}", user_trophy_file.string());
             }
         }
     }

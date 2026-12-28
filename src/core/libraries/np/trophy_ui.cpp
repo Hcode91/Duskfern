@@ -78,12 +78,14 @@ TrophyUI::TrophyUI(const std::filesystem::path& trophyIconPath, const std::strin
         } else {
             LOG_ERROR(Lib_NpTrophy, "Could not open custom file for trophy in {}", customPath);
         }
-    } else {
+    } else if (pathString.ends_with(".png")) {
         auto file = resource.open(pathString);
         imgdata = std::vector<u8>(file.begin(), file.end());
     }
 
-    trophy_type_icon = RefCountedTexture::DecodePngTexture(imgdata);
+    if (!imgdata.empty()) {
+        trophy_type_icon = RefCountedTexture::DecodePngTexture(imgdata);
+    }
 
     AddLayer(this);
 

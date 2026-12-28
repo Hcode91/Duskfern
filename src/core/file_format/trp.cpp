@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <cctype>
+#include <string_view>
 #include <system_error>
 
 #include "common/aes.h"
@@ -8,6 +11,7 @@
 #include "common/logging/log.h"
 #include "common/path_util.h"
 #include "core/file_format/trp.h"
+#include "core/libraries/np/trophy_store.h"
 
 static void DecryptEFSM(std::span<const u8, 16> trophyKey, std::span<const u8, 16> NPcommID,
                         std::span<const u8, 16> efsmIv, std::span<const u8> ciphertext,
@@ -156,6 +160,54 @@ bool TRP::Extract(const std::filesystem::path& trophyPath, std::string npCommId,
     return true;
 }
 
+bool TRP::ExtractIconsOnly(const std::filesystem::path& trophyPath,
+                           const std::filesystem::path& outputPath) {
+    Common::FS::IOFile file(trophyPath, Common::FS::FileAccessMode::Read);
+    TrpHeader header;
+    if (!file.IsOpen() || !file.Read(header) || header.magic != TRP_MAGIC) {
+        LOG_ERROR(Common_Filesystem, "Not a readable trophy file: {}", trophyPath.string());
+        return false;
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(outputPath / "Icons", ec);
+    if (ec) {
+        LOG_ERROR(Common_Filesystem, "Failed to create {}: {}", outputPath.string(), ec.message());
+        return false;
+    }
+
+    std::vector<int> ids;
+    for (u32 i = 0; i < header.entry_num; i++) {
+        TrpEntry entry;
+        if (!file.Seek(sizeof(TrpHeader) + s64(i) * header.entry_size) || !file.Read(entry)) {
+            LOG_ERROR(Common_Filesystem, "Failed to read TRP entry");
+            return false;
+        }
+        if (entry.flag != ENTRY_FLAG_PNG) {
+            continue;
+        }
+        const std::string name(entry.entry_name,
+                               std::find(entry.entry_name, std::end(entry.entry_name), '\0'));
+        if (name.empty() || name.find('/') != std::string::npos ||
+            !ProcessPngEntry(file, entry, outputPath, name)) {
+            return false;
+        }
+        // TROP000.PNG, TROP001.PNG, ... are the trophies; ICON0.PNG and GR001.PNG are not.
+        if (name.size() == 11 && name.starts_with("TROP") && name.ends_with(".PNG") &&
+            std::all_of(name.begin() + 4, name.begin() + 7,
+                        [](unsigned char c) { return std::isdigit(c) != 0; })) {
+            ids.push_back(std::stoi(name.substr(4, 3)));
+        }
+    }
+    std::ranges::sort(ids);
+    if (!Libraries::Np::TrophyStore::WriteIconsOnlyConfig(outputPath, ids)) {
+        LOG_ERROR(Common_Filesystem, "No trophies found in {}", trophyPath.string());
+        return false;
+    }
+    LOG_INFO(Common_Filesystem, "No usable trophy key: tracking {} trophies by picture",
+             ids.size());
+    return true;
+}
+
 bool TRP::ProcessPngEntry(Common::FS::IOFile& file, const TrpEntry& entry,
                           const std::filesystem::path& outputPath, std::string_view name) {
     if (!file.Seek(entry.entry_pos)) {
@@ -229,6 +281,13 @@ bool TRP::ProcessEncryptedXmlEntry(Common::FS::IOFile& file, const TrpEntry& ent
 
     // Remove padding
     removePadding(XML);
+
+    // A wrong key decrypts to noise.
+    if (std::string_view(reinterpret_cast<const char*>(XML.data()), XML.size())
+            .find("<trophyconf") == std::string_view::npos) {
+        LOG_ERROR(Common_Filesystem, "The trophy key does not open {}", name);
+        return false;
+    }
 
     // Create output filename
     std::string xml_name(entry.entry_name);

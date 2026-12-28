@@ -13,6 +13,7 @@
 #include "core/libraries/libs.h"
 #include "core/libraries/np/np_error.h"
 #include "core/libraries/np/np_trophy.h"
+#include "core/libraries/np/trophy_store.h"
 #include "core/libraries/np/trophy_ui.h"
 #include "core/libraries/system/userservice.h"
 #include "core/memory.h"
@@ -74,44 +75,14 @@ static std::filesystem::path GetTrophyXmlPath(const std::filesystem::path& xml_d
     return xml_dir / "TROP.XML";
 }
 
-static void ApplyUnlockToXmlFile(const std::filesystem::path& xml_path, OrbisNpTrophyId trophyId,
-                                 u64 trophyTimestamp, bool unlock_platinum,
-                                 OrbisNpTrophyId platinumId, u64 platinumTimestamp) {
-    pugi::xml_document doc;
-    if (!doc.load_file(xml_path.native().c_str())) {
-        LOG_WARNING(Lib_NpTrophy, "ApplyUnlock: failed to load {}", xml_path.string());
-        return;
-    }
-
-    auto trophyconf = doc.child("trophyconf");
-    for (pugi::xml_node& node : trophyconf.children()) {
-        if (std::string_view(node.name()) != "trophy") {
-            continue;
-        }
-        int id = node.attribute("id").as_int(ORBIS_NP_TROPHY_INVALID_TROPHY_ID);
-
-        auto set_unlock = [&](u64 ts) {
-            if (node.attribute("unlockstate").empty()) {
-                node.append_attribute("unlockstate") = "true";
-            } else {
-                node.attribute("unlockstate").set_value("true");
-            }
-            const auto ts_str = std::to_string(ts);
-            if (node.attribute("timestamp").empty()) {
-                node.append_attribute("timestamp") = ts_str.c_str();
-            } else {
-                node.attribute("timestamp").set_value(ts_str.c_str());
-            }
-        };
-
-        if (id == trophyId) {
-            set_unlock(trophyTimestamp);
-        } else if (unlock_platinum && id == platinumId) {
-            set_unlock(platinumTimestamp);
+/// The pop-up keeps a view of the grade, so it has to outlive the call.
+static std::string_view GradeLiteral(std::string_view grade) {
+    for (const std::string_view known : {"P", "G", "S", "B"}) {
+        if (grade == known) {
+            return known;
         }
     }
-
-    doc.save_file(xml_path.native().c_str());
+    return "";
 }
 
 static constexpr auto MaxTrophyHandles = 4u;
@@ -896,131 +867,52 @@ int PS4_SYSV_ABI sceNpTrophyUnlockTrophy(OrbisNpTrophyContext context, OrbisNpTr
     const auto& ctx = contexts_internal[contextkey];
     if (!ctx.registered)
         return ORBIS_NP_TROPHY_ERROR_NOT_REGISTERED;
-    const auto& xml_dir = ctx.xml_dir;
-    const auto& trophy_file = ctx.trophy_xml_path;
-
-    pugi::xml_document save_doc;
-    pugi::xml_parse_result save_result = save_doc.load_file(ctx.xml_save_file.native().c_str());
-
-    if (!save_result) {
-        LOG_ERROR(Lib_NpTrophy, "Failed to parse user trophy xml : {}", save_result.description());
-        return ORBIS_OK;
-    }
-    auto save_trophyconf = save_doc.child("trophyconf");
-    for (const pugi::xml_node& node : save_trophyconf.children()) {
-        std::string_view node_name = node.name();
-        if (std::string_view(node.name()) != "trophy")
-            continue;
-
-        int current_trophy_id = node.attribute("id").as_int(ORBIS_NP_TROPHY_INVALID_TROPHY_ID);
-        bool current_trophy_unlockstate = node.attribute("unlockstate").as_bool();
-
-        if (current_trophy_id == trophyId) {
-            if (current_trophy_unlockstate) {
-                LOG_INFO(Lib_NpTrophy, "Trophy already unlocked");
-                return ORBIS_NP_TROPHY_ERROR_TROPHY_ALREADY_UNLOCKED;
-            }
-        }
-    }
-
-    pugi::xml_document doc;
-    pugi::xml_parse_result result = doc.load_file(ctx.xml_save_file.native().c_str());
-
-    if (!result) {
-        LOG_ERROR(Lib_NpTrophy, "Failed to parse trophy xml : {}", result.description());
-        return ORBIS_NP_TROPHY_ERROR_TITLE_NOT_FOUND;
-    }
 
     *platinumId = ORBIS_NP_TROPHY_INVALID_TROPHY_ID;
 
-    int num_base_trophies = 0;
-    int num_base_trophies_unlocked = 0;
-    pugi::xml_node platinum_node;
-
-    // Outputs filled during the scan.
-    bool trophy_found = false;
-    const char* trophy_name = "";
-    std::string_view trophy_type;
-    std::filesystem::path trophy_icon_path;
-
-    auto trophyconf = doc.child("trophyconf");
-
-    for (pugi::xml_node& node : trophyconf.children()) {
-        if (std::string_view(node.name()) != "trophy")
-            continue;
-
-        int current_trophy_id = node.attribute("id").as_int(ORBIS_NP_TROPHY_INVALID_TROPHY_ID);
-        bool current_trophy_unlockstate = node.attribute("unlockstate").as_bool();
-        std::string_view current_trophy_type = node.attribute("ttype").value();
-
-        if (current_trophy_type == "P") {
-            platinum_node = node;
-            if (trophyId == current_trophy_id) {
-                return ORBIS_NP_TROPHY_ERROR_PLATINUM_CANNOT_UNLOCK;
-            }
-        }
-
-        if (node.attribute("pid").as_int(-1) != ORBIS_NP_TROPHY_INVALID_TROPHY_ID &&
-            node.attribute("gid").as_int(0) > 0) {
-            num_base_trophies++;
-            if (current_trophy_unlockstate) {
-                num_base_trophies_unlocked++;
-            }
-        }
-
-        if (current_trophy_id == trophyId) {
-            trophy_found = true;
-            trophy_name = node.child("name").text().as_string();
-            trophy_type = current_trophy_type;
-
-            const std::string icon_file = fmt::format("TROP{:03d}.PNG", current_trophy_id);
-            trophy_icon_path = ctx.icons_dir / icon_file;
-        }
-    }
-
-    if (!trophy_found)
+    using Status = TrophyStore::UnlockResult::Status;
+    const auto timestamp = std::chrono::duration_cast<std::chrono::seconds>(
+                               std::chrono::system_clock::now().time_since_epoch())
+                               .count();
+    const auto result =
+        TrophyStore::Unlock(ctx.xml_save_file, trophyId, static_cast<u64>(timestamp));
+    switch (result.status) {
+    case Status::Unreadable:
+        // Stubbed success, so a game without usable trophy files carries on.
+        LOG_ERROR(Lib_NpTrophy, "Could not update {}", ctx.xml_save_file.string());
+        return ORBIS_OK;
+    case Status::AlreadyUnlocked:
+        LOG_INFO(Lib_NpTrophy, "Trophy already unlocked");
+        return ORBIS_NP_TROPHY_ERROR_TROPHY_ALREADY_UNLOCKED;
+    case Status::NoSuchTrophy:
         return ORBIS_NP_TROPHY_ERROR_INVALID_TROPHY_ID;
-
-    // Capture timestamps once so every file gets the exact same value.
-    const auto now_secs = std::chrono::duration_cast<std::chrono::seconds>(
-                              std::chrono::system_clock::now().time_since_epoch())
-                              .count();
-    const u64 trophy_timestamp = static_cast<u64>(now_secs);
-
-    // Decide platinum.
-    bool unlock_platinum = false;
-    OrbisNpTrophyId platinum_id = ORBIS_NP_TROPHY_INVALID_TROPHY_ID;
-    u64 platinum_timestamp = 0;
-    const char* platinum_name = "";
-    std::filesystem::path platinum_icon_path;
-
-    if (!platinum_node.attribute("unlockstate").as_bool()) {
-        if ((num_base_trophies - 1) == num_base_trophies_unlocked) {
-            unlock_platinum = true;
-            platinum_id = platinum_node.attribute("id").as_int(ORBIS_NP_TROPHY_INVALID_TROPHY_ID);
-            platinum_timestamp = trophy_timestamp; // same second is fine
-            platinum_name = platinum_node.child("name").text().as_string();
-
-            const std::string plat_icon_file = fmt::format("TROP{:03d}.PNG", platinum_id);
-            platinum_icon_path = ctx.icons_dir / plat_icon_file;
-
-            *platinumId = platinum_id;
-        }
+    case Status::IsPlatinum:
+        return ORBIS_NP_TROPHY_ERROR_PLATINUM_CANNOT_UNLOCK;
+    case Status::Unlocked:
+        break;
     }
+    *platinumId = result.platinum_id;
 
-    // Queue UI notifications (only once, using the primary XML's strings).
-    AddTrophyToQueue(trophy_icon_path, trophy_name, trophy_type);
-    if (unlock_platinum) {
-        std::thread plat_popup_thread{[=]() {
-            std::this_thread::sleep_for(std::chrono::milliseconds(
-                (s32)EmulatorSettings.GetTrophyNotificationDuration() * 1000 + 250));
-            AddTrophyToQueue(platinum_icon_path, platinum_name, "P");
-        }};
+    // The Android app shows its own pop-up for this line.
+    std::fprintf(stderr, "\nDUSKFERN_TROPHY np=%s id=%d platinum=%d\n",
+                 ctx.xml_save_file.stem().string().c_str(), trophyId, result.platinum_id);
+
+    const auto icon_path = [&](OrbisNpTrophyId id) {
+        return ctx.icons_dir / fmt::format("TROP{:03d}.PNG", id);
+    };
+    const auto grade = GradeLiteral(result.grade);
+    AddTrophyToQueue(icon_path(trophyId), TrophyStore::NameOf(ctx.trophy_xml_path, trophyId),
+                     grade);
+    if (result.platinum_id != ORBIS_NP_TROPHY_INVALID_TROPHY_ID) {
+        std::thread plat_popup_thread{
+            [icon = icon_path(result.platinum_id),
+             name = TrophyStore::NameOf(ctx.trophy_xml_path, result.platinum_id)]() {
+                std::this_thread::sleep_for(std::chrono::milliseconds(
+                    (s32)EmulatorSettings.GetTrophyNotificationDuration() * 1000 + 250));
+                AddTrophyToQueue(icon, name, "P");
+            }};
         plat_popup_thread.detach();
     }
-
-    ApplyUnlockToXmlFile(ctx.xml_save_file, trophyId, trophy_timestamp, unlock_platinum,
-                         platinum_id, platinum_timestamp);
     LOG_INFO(Lib_NpTrophy, "Trophy {} successfully saved.", trophyId);
 
     return ORBIS_OK;
