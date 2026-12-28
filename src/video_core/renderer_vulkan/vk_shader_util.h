@@ -11,12 +11,6 @@
 namespace Vulkan {
 
 /**
- * @brief Converts GLSL to SPIR-V using glslang. Empty if it does not compile.
- */
-std::vector<u32> CompileToSPV(std::string_view code, vk::ShaderStageFlagBits stage,
-                              std::vector<std::string> defines = {});
-
-/**
  * @brief Creates a vulkan shader module from GLSL by converting it to SPIR-V using glslang.
  * @param code The string containing GLSL code.
  * @param stage The pipeline stage the shader will be used in.

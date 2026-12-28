@@ -826,7 +826,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                         // The game's effects store several particle counts every frame, so waiting
                         // for the GPU here cost a large part of the frame.
                         rasterizer->StoreGdsToMemory(event_eos->Address<VAddr>(),
-                                                     event_eos->gds_index);
+                                                     event_eos->gds_index * sizeof(u32));
                     }
                 }
                 break;

@@ -159,8 +159,8 @@ bool InitializeCompiler() {
 }
 } // Anonymous namespace
 
-std::vector<u32> CompileToSPV(std::string_view code, vk::ShaderStageFlagBits stage,
-                              std::vector<std::string> defines) {
+vk::ShaderModule Compile(std::string_view code, vk::ShaderStageFlagBits stage, vk::Device device,
+                         std::vector<std::string> defines) {
     if (!InitializeCompiler()) {
         return {};
     }
@@ -251,16 +251,7 @@ std::vector<u32> CompileToSPV(std::string_view code, vk::ShaderStageFlagBits sta
         LOG_INFO(Render_Vulkan, "SPIR-V conversion messages: {}", spv_messages);
     }
 
-    return out_code;
-}
-
-vk::ShaderModule Compile(std::string_view code, vk::ShaderStageFlagBits stage, vk::Device device,
-                         std::vector<std::string> defines) {
-    const auto spv = CompileToSPV(code, stage, std::move(defines));
-    if (spv.empty()) {
-        return {};
-    }
-    return CompileSPV(spv, device);
+    return CompileSPV(out_code, device);
 }
 
 vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device) {

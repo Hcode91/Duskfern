@@ -768,7 +768,7 @@ struct PM4CmdEventWriteEos {
     union {
         u32 data; ///< Fence value that will be written to memory when event occurs
         BitField<0, 16, u32>
-            gds_index; ///< Indexed offset from the start of the segment within the partition
+            gds_index; ///< Offset into the GDS in DWs, unlike the byte offsets DMA_DATA uses
         BitField<16, 16, u32> size; ///< Number of DWs to read from the GDS
     };
 

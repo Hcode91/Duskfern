@@ -688,6 +688,7 @@ void PatchGlobalDataShareAccess(IR::Block& block, IR::Inst& inst, Info& info,
         };
 
         u32 gds_addr = 0;
+        std::optional<IR::U32> gds_index;
         const IR::Value& gds_offset = inst.Arg(0);
         if (gds_offset.IsImmediate()) {
             // Nothing to do, offset is known.
@@ -704,11 +705,27 @@ void PatchGlobalDataShareAccess(IR::Block& block, IR::Inst& inst, Info& info,
                 m0_val += prod->Arg(1).U32();
             }
             gds_addr = m0_val & 0xFFFF;
+
+            // The game can give the same shader another part of the GDS next time, so when M0 comes
+            // straight from user data, read it in the shader.
+            const IR::Inst* base = prod;
+            u32 inst_offset = 0;
+            if (prod->GetOpcode() == IR::Opcode::IAdd32 && prod->Arg(1).IsImmediate() &&
+                !prod->Arg(0).IsImmediate()) {
+                base = prod->Arg(0).InstRecursive();
+                inst_offset = prod->Arg(1).U32();
+            }
+            if (base->GetOpcode() == IR::Opcode::GetUserData) {
+                const IR::U32 m0 = ir.GetUserData(base->Arg(0).ScalarReg());
+                const IR::U32 address = ir.IAdd(ir.BitFieldExtract(m0, ir.Imm32(16), ir.Imm32(16)),
+                                                ir.Imm32(inst_offset));
+                gds_index = ir.BitFieldExtract(address, ir.Imm32(2), ir.Imm32(14));
+            }
         }
 
         // Patch instruction to GDS buffer atomic increment/decrement.
         const IR::U32 handle = ir.Imm32(binding);
-        const IR::U32 index = ir.Imm32(gds_addr >> 2);
+        const IR::U32 index = gds_index.value_or(ir.Imm32(gds_addr >> 2));
         const bool is_append = inst.GetOpcode() == IR::Opcode::DataAppend;
         const IR::Value prev = is_append ? ir.BufferAtomicInc(handle, index, {})
                                          : ir.BufferAtomicDec(handle, index, {});
