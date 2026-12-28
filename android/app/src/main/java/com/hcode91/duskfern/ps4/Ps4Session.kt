@@ -325,9 +325,25 @@ class Ps4Session(
             .filter { it.name.matches(Regex("cpu\\d+")) }
             .sortedBy { it.name.substring(3).toInt() }
             .mapNotNull { runCatching { File(it, "cpufreq/scaling_cur_freq").readText().trim().toLong() / 1000 }.getOrNull() }
-        "[Duskfern.Gpu] busy=%.0f%% submits=%.0f gpu per frame=%.1fms cpu clocks=".format(us, load[0], load[1], perFrame) +
+        "[Duskfern.Gpu] busy=%.0f%% submits=%.0f gpu per frame=%.1fms gpu clock=%s cpu clocks=".format(us, load[0], load[1], perFrame, gpuClock()) +
             clocks.joinToString("/") + "MHz\n"
     }.getOrDefault("")
+
+    private val gpuClockFiles = listOf(
+        "/sys/kernel/gpu/gpu_clock",
+        "/sys/class/kgsl/kgsl-3d0/clock_mhz",
+        "/sys/class/kgsl/kgsl-3d0/gpuclk",
+        "/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq",
+    )
+
+    /** The GPU's current clock, if this phone lets apps read it. */
+    private fun gpuClock(): String {
+        for (path in gpuClockFiles) {
+            val value = runCatching { File(path).readText().trim().toLong() }.getOrNull() ?: continue
+            return "${if (value > 100_000) value / 1_000_000 else value}MHz"
+        }
+        return "unknown"
+    }
 
     private val threadTicks = HashMap<String, Long>()
     private var threadTicksAt = 0L
