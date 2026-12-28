@@ -114,7 +114,7 @@ struct patchInfo {
 std::string convertValueToHex(const std::string type, const std::string valueStr);
 
 void OnGameLoaded();
-void AddPatchToQueue(patchInfo patchToAdd);
+void AddPatchToQueue(const patchInfo& patchToAdd);
 
 bool PatchMemory(std::string modNameStr, std::string offsetStr, std::string valueStr,
                  std::string targetStr, std::string sizeStr, bool isOffset, bool littleEndian,

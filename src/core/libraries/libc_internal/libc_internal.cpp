@@ -23,11 +23,6 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     RegisterlibSceLibcInternalMemory(sym);
     RegisterlibSceLibcInternalIo(sym);
     RegisterlibSceLibcInternalThreads(sym);
-}
-
-void ForceRegisterLib(Core::Loader::SymbolsResolver* sym) {
-    // Used to forcibly enable HLEs for broken LLE functions.
-    ForceRegisterlibSceLibcInternalIo(sym);
 #ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
     RegisterFexLibcMemoryAliases(sym);
     RegisterFexLibcMathAliases(sym);
@@ -35,4 +30,5 @@ void ForceRegisterLib(Core::Loader::SymbolsResolver* sym) {
     RegisterFexLibcCxaAliases(sym);
 #endif
 }
+
 } // namespace Libraries::LibcInternal

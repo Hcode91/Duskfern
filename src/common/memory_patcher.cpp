@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <charconv>
 #include <codecvt>
 #include <cstdint>
 #include <fstream>
@@ -59,6 +60,18 @@ bool ParseStrictHexAddress(const std::string& str, uint64_t& out_val) {
     return true;
 }
 
+// Patch values are hexadecimal with a 0x, # or $ prefix and decimal otherwise.
+bool ParsePatchInteger(const std::string& str, uint64_t& out_val) {
+    if (str.size() >= 2 && (str[0] == '#' || str[0] == '$')) {
+        return ParseStrictHexAddress(str.substr(1), out_val);
+    }
+    if (str.starts_with("0x") || str.starts_with("0X")) {
+        return ParseStrictHexAddress(str, out_val);
+    }
+    const auto [end, ec] = std::from_chars(str.data(), str.data() + str.size(), out_val, 10);
+    return !str.empty() && ec == std::errc{} && end == str.data() + str.size();
+}
+
 bool ParseStrictHexBytes(const std::string& hex_str, std::vector<uint8_t>& out_bytes) {
     if (hex_str.empty()) return false;
     std::string_view sv = hex_str;
@@ -112,16 +125,16 @@ std::string convertValueToHex(const std::string type, const std::string valueStr
     uint64_t hexVal = 0;
 
     if (type == "byte") {
-        if (!ParseStrictHexAddress(valueStr, hexVal)) return "";
+        if (!ParsePatchInteger(valueStr, hexVal)) return "";
         result = toHex(hexVal, 1);
     } else if (type == "bytes16") {
-        if (!ParseStrictHexAddress(valueStr, hexVal)) return "";
+        if (!ParsePatchInteger(valueStr, hexVal)) return "";
         result = toHex(hexVal, 2);
     } else if (type == "bytes32") {
-        if (!ParseStrictHexAddress(valueStr, hexVal)) return "";
+        if (!ParsePatchInteger(valueStr, hexVal)) return "";
         result = toHex(hexVal, 4);
     } else if (type == "bytes64") {
-        if (!ParseStrictHexAddress(valueStr, hexVal)) return "";
+        if (!ParsePatchInteger(valueStr, hexVal)) return "";
         result = toHex(hexVal, 8);
     } else if (type == "float32") {
         union {
@@ -705,7 +718,7 @@ void OnGameLoaded() {
     ApplyPendingPatches();
 }
 
-void AddPatchToQueue(patchInfo patchToAdd) {
+void AddPatchToQueue(const patchInfo& patchToAdd) {
     if (patches_applied) {
         if (!PatchMemory(patchToAdd.modNameStr, patchToAdd.offsetStr, patchToAdd.valueStr,
                          patchToAdd.targetStr, patchToAdd.sizeStr, patchToAdd.isOffset,
