@@ -258,6 +258,7 @@ class Ps4Session(
                 var line = "[Duskfern.Mem] t=${seconds}s fps=%.1f ".format(java.util.Locale.US, fps) + memorySnapshot() + "\n"
                 // Every 10 s, which address ranges of the core hold that memory.
                 if (tick++ % 5 == 2) line += largestMappings()
+                line += busiestThreads(now)
                 synchronized(outLock) { runCatching { out.write(line.toByteArray()); out.flush() } }
                 Log.i(TAG, line.trim())
                 Thread.sleep(2000)
@@ -309,6 +310,39 @@ class Ps4Session(
     }
 
     private var corePids: List<String> = emptyList()
+
+    private val threadTicks = HashMap<String, Long>()
+    private var threadTicksAt = 0L
+
+    /**
+     * CPU use of the busiest threads in the core and in this process since the last call, in
+     * percent of one CPU core. A thread near 100 is what holds the game back.
+     */
+    private fun busiestThreads(now: Long): String = runCatching {
+        val elapsed = now - threadTicksAt
+        val first = threadTicksAt == 0L
+        threadTicksAt = now
+        val ticksPerSecond = android.system.Os.sysconf(android.system.OsConstants._SC_CLK_TCK)
+        val used = mutableListOf<Pair<String, Double>>()
+        val seen = HashSet<String>()
+        for (pid in corePids + android.os.Process.myPid().toString()) {
+            for (task in File("/proc/$pid/task").listFiles().orEmpty()) {
+                val stat = runCatching { File(task, "stat").readText() }.getOrNull() ?: continue
+                val nameEnd = stat.lastIndexOf(')')
+                val fields = stat.substring(nameEnd + 2).split(' ')
+                val ticks = fields[11].toLong() + fields[12].toLong()
+                val key = "$pid/${task.name}"
+                seen += key
+                val before = threadTicks.put(key, ticks) ?: 0L
+                val name = stat.substring(stat.indexOf('(') + 1, nameEnd) + if (pid in corePids) "" else "*"
+                used += name to (ticks - before) * 100_000.0 / ticksPerSecond / elapsed.coerceAtLeast(1)
+            }
+        }
+        threadTicks.keys.retainAll(seen)
+        if (first) return@runCatching ""
+        val top = used.sortedByDescending { it.second }.take(8).joinToString(", ") { "${it.first} %.0f".format(java.util.Locale.US, it.second) }
+        "[Duskfern.Cpu] total %.0f: ".format(java.util.Locale.US, used.sumOf { it.second }) + top + "\n"
+    }.getOrDefault("")
 
     /** The core's ten largest resident mappings, from /proc/<pid>/smaps. */
     private fun largestMappings(): String = runCatching {
