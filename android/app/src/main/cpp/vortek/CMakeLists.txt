@@ -15,7 +15,8 @@ add_library(vortekrenderer SHARED
             src/texture_decoder.c
             src/shader_inspector.c
             src/async_pipeline_creator.c
-            src/timeline_semaphore.c)
+            src/timeline_semaphore.c
+            src/gpu_meter.c)
 
 target_include_directories(vortekrenderer PRIVATE include ../xserver/include)
 

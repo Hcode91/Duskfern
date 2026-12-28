@@ -1,3 +1,4 @@
+#include "gpu_meter.h"
 #include "request_handler.h"
 #include "vk_context.h"
 #include "vulkan_helper.h"
@@ -166,7 +167,10 @@ void vt_handle_vkCreateDevice(VkContext* context) {
 
     VkDevice device;
     VkResult result = vulkanWrapper.vkCreateDevice(physicalDevice, &createInfo, NULL, &device);
-    if (result == VK_SUCCESS) initVulkanDevice(context, physicalDevice, device);
+    if (result == VK_SUCCESS) {
+        initVulkanDevice(context, physicalDevice, device);
+        GpuMeter_onDevice(device);
+    }
 
     VT_SERIALIZE_CMD(VkDevice, device);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -178,6 +182,7 @@ void vt_handle_vkDestroyDevice(VkContext* context) {
     vt_unserialize_vkDestroyDevice((VkDevice)&deviceId, NULL, context->inputBuffer, &context->memoryPool);
     VkDevice device = VkObject_fromId(deviceId);
 
+    GpuMeter_onDeviceDestroy(device);
     vulkanWrapper.vkDestroyDevice(device, NULL);
 }
 
@@ -259,6 +264,7 @@ void vt_handle_vkQueueSubmit(VkContext* context) {
     if (result == VK_ERROR_DEVICE_LOST) context->status = result;
 
     if (clientWaiting) vt_send(context->clientRing, result, NULL, 0);
+    if (result == VK_SUCCESS) GpuMeter_onSubmit(queue);
 }
 
 void vt_handle_vkQueueWaitIdle(VkContext* context) {
@@ -3451,6 +3457,7 @@ void vt_handle_vkQueueSubmit2(VkContext* context) {
     if (result == VK_ERROR_DEVICE_LOST) context->status = result;
 
     if (clientWaiting) vt_send(context->clientRing, result, NULL, 0);
+    if (result == VK_SUCCESS) GpuMeter_onSubmit(queue);
 }
 
 void vt_handle_vkCmdWriteTimestamp2(VkContext* context) {

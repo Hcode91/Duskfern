@@ -173,6 +173,9 @@ public class VortekRenderer implements ConnectionHandler, RequestHandler {
         return true;
     }
 
+    /** GPU load since the last call: {percent, submissions}, or null if the driver cannot say. */
+    public native float[] readGpuLoad();
+
     private native long createVkContext(int clientFd, Options options);
 
     private native void destroyVkContext(long contextPtr);
