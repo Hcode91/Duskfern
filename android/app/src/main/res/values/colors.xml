@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: Copyright 2026 PocketOberon and Duskfern contributors -->
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<resources>
+    <color name="dusk_background">#0B0A12</color>
+</resources>

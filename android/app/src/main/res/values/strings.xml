@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: Copyright 2026 CapyPS5 Project -->
+<!-- SPDX-FileCopyrightText: Copyright 2026 PocketOberon and Duskfern contributors -->
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<!-- English (default). Spanish lives in values-es/strings.xml; keep both in sync. -->
+<resources>
+    <string name="app_name">Duskfern</string>
+    <string name="settings">Settings</string>
+    <string name="play">Play</string>
+    <string name="close">Close</string>
+    <string name="enabled">On</string>
+    <string name="disabled">Off</string>
+    <string name="global_value">Global (%1$s)</string>
+    <string name="hint_back">Back</string>
+    <string name="hint_change">Change</string>
+    <string name="hint_choose">Choose</string>
+    <string name="tab_games">Games</string>
+    <string name="tab_library">Library</string>
+    <string name="tabs">Tabs</string>
+    <string name="game_options">Game options</string>
+    <string name="game_options_of">Options for this game · %1$s</string>
+    <string name="library_empty">Your library is empty</string>
+    <string name="library_empty_desc">Copy each game as a folder (with eboot.bin and sce_sys/) into\n%1$s\nor add another folder where you already keep them.</string>
+    <string name="open_executable">Open eboot.bin or install a .pkg</string>
+    <string name="category_graphics">Graphics</string>
+    <string name="category_controls">Controls</string>
+    <string name="category_folders">Game folders</string>
+    <string name="category_system">System</string>
+    <string name="category_about">About</string>
+    <string name="gpu_driver">GPU driver</string>
+    <string name="gpu_driver_desc">Imported Turnip (Adreno) or PanVK (Mali); System uses the vendor driver</string>
+    <string name="gpu_driver_game_desc">Vulkan driver for this game</string>
+    <string name="gpu_driver_system">System</string>
+    <string name="gpu_driver_import">Import driver (.zip)</string>
+    <string name="gpu_driver_import_desc">AdrenoTools packages: meta.json + .so library</string>
+    <string name="driver_download">Download drivers</string>
+    <string name="driver_download_desc">Community Turnip (Adreno) or PanVK (Mali) builds; the one you install becomes the global driver</string>
+    <string name="driver_download_title">Download drivers</string>
+    <string name="driver_downloading">Downloading %1$s…</string>
+    <string name="driver_loading">Loading releases…</string>
+    <string name="driver_list_failed">Could not reach GitHub. Check your connection and try again later.</string>
+    <string name="driver_no_packages">This source has no driver packages.</string>
+    <string name="driver_none_for_gpu">No downloadable drivers for this GPU.</string>
+    <string name="gpu_driver_delete">Delete %1$s</string>
+    <string name="gpu_driver_delete_desc">Games will go back to the system driver</string>
+    <string name="gpu_driver_installed">Installed %1$s</string>
+    <string name="gpu_driver_import_failed">Could not import: %1$s</string>
+    <string name="driver_error_open">Could not open the file</string>
+    <string name="driver_error_no_library">The zip has no driver (.so) or meta.json does not name it</string>
+    <string name="driver_error_missing">%1$s is missing from the zip</string>
+    <string name="driver_error_unreadable">Driver installed but unreadable</string>
+    <string name="touch_controls">Touch controls</string>
+    <string name="touch_controls_desc">In automatic mode they hide when a physical controller is connected</string>
+    <string name="touchpad_overlay">On-screen touchpad</string>
+    <string name="touchpad_overlay_desc">Automatic: with the touch controls · Always: also with a physical controller</string>
+    <string name="mode_auto">Automatic</string>
+    <string name="mode_always">Always</string>
+    <string name="mode_never">Never</string>
+    <string name="button_layout">Button layout</string>
+    <string name="button_layout_desc">Nintendo swaps A↔B and X↔Y in games (controllers like the Odin\'s)</string>
+    <string name="layout_standard">Standard (Xbox)</string>
+    <string name="layout_nintendo">Nintendo</string>
+    <string name="controls_opacity">Controls opacity</string>
+    <string name="folder_add">Add folder</string>
+    <string name="folder_add_desc">Games are searched in every folder</string>
+    <string name="folder_remove">Ⓐ remove this folder</string>
+    <string name="folder_main">Main folder</string>
+    <string name="clear_shader_cache">Clear shader cache</string>
+    <string name="clear_game_shader_cache">Clear this game\'s shader cache</string>
+    <string name="clear_shader_cache_desc">They are compiled again while playing</string>
+    <string name="shader_cache_empty">There was no shader cache</string>
+    <string name="shader_cache_cleared">Shader cache cleared</string>
+    <string name="save_log">Save log</string>
+    <string name="save_log_desc">In the logs folder of your main folder</string>
+    <string name="log_saved_in">Log saved in %1$s</string>
+    <string name="log_saved_in_multiline">Log saved in:\n%1$s</string>
+    <string name="log_save_failed">Could not save the log</string>
+    <string name="license">License</string>
+    <string name="license_desc">Free software under GPL v2. The app is based on PocketOberon and CapyPS5; the PS4 core is shadPS4, with ARM64 work from Bachata S4 and FEX (MIT). Also includes the Bachata X server and Vortek (LGPL-2.1) and libadrenotools (BSD-2). Contains no Sony software or keys.</string>
+    <string name="device">Device</string>
+    <string name="crash_unexpected_title">The game stopped unexpectedly</string>
+    <string name="option_language">Console language</string>
+    <string name="option_language_desc">The language games are told the console uses. Games without it fall back to their own default.</string>
+    <string name="language_auto">Same as device</string>
+    <string name="language_ja" translatable="false">日本語</string>
+    <string name="language_en_us" translatable="false">English (US)</string>
+    <string name="language_en_gb" translatable="false">English (UK)</string>
+    <string name="language_fr" translatable="false">Français</string>
+    <string name="language_fr_ca" translatable="false">Français (Canada)</string>
+    <string name="language_es" translatable="false">Español (España)</string>
+    <string name="language_es_la" translatable="false">Español (Latinoamérica)</string>
+    <string name="language_de" translatable="false">Deutsch</string>
+    <string name="language_it" translatable="false">Italiano</string>
+    <string name="language_nl" translatable="false">Nederlands</string>
+    <string name="language_pt" translatable="false">Português (Portugal)</string>
+    <string name="language_pt_br" translatable="false">Português (Brasil)</string>
+    <string name="language_ru" translatable="false">Русский</string>
+    <string name="language_ko" translatable="false">한국어</string>
+    <string name="language_zh_t" translatable="false">繁體中文</string>
+    <string name="language_zh_s" translatable="false">简体中文</string>
+    <string name="language_fi" translatable="false">Suomi</string>
+    <string name="language_sv" translatable="false">Svenska</string>
+    <string name="language_da" translatable="false">Dansk</string>
+    <string name="language_no" translatable="false">Norsk</string>
+    <string name="language_pl" translatable="false">Polski</string>
+    <string name="language_tr" translatable="false">Türkçe</string>
+    <string name="language_ar" translatable="false">العربية</string>
+    <string name="language_cs" translatable="false">Čeština</string>
+    <string name="language_hu" translatable="false">Magyar</string>
+    <string name="language_el" translatable="false">Ελληνικά</string>
+    <string name="language_ro" translatable="false">Română</string>
+    <string name="language_th" translatable="false">ไทย</string>
+    <string name="language_vi" translatable="false">Tiếng Việt</string>
+    <string name="language_id" translatable="false">Bahasa Indonesia</string>
+    <string name="reset_to_global">Use global settings</string>
+    <string name="reset_to_global_desc">Removes this game\'s own values so it follows the global settings again</string>
+    <string name="edit_controls">Edit controls</string>
+    <string name="vpad_hint">Drag a control to move it; tap it to select it and change its size</string>
+    <string name="vpad_reset_item">Reset this one</string>
+    <string name="vpad_reset_all">Reset all</string>
+    <string name="vpad_save_global">Save for all games</string>
+    <string name="vpad_save_game">Save for this game</string>
+    <string name="cancel">Cancel</string>
+    <string name="game_update_installed">Update installed</string>
+    <string name="ps4_unpacking">Preparing the PS4 core… (%1$d files)</string>
+    <string name="ps4_starting">Starting %1$s…</string>
+    <string name="ps4_unpack_failed">Could not unpack the PS4 core: %1$s</string>
+    <string name="ps4_start_failed">Could not start the PS4 core: %1$s</string>
+    <string name="ps4_core_exited">The PS4 core stopped (exit code %1$d: %2$s).</string>
+    <string name="ps4_exit_sigsys">Android blocked a system call the core made (SIGSYS)</string>
+    <string name="ps4_exit_killed">the core was killed, most likely for using too much memory</string>
+    <string name="ps4_exit_segv">the core crashed (segmentation fault)</string>
+    <string name="ps4_log_saved">Log: %1$s</string>
+    <string name="ps4_core_label">PS4 core: shadPS4</string>
+    <string name="ps4_resume">Resume</string>
+    <string name="ps4_exit">Exit game</string>
+    <string name="pkg_installing_title">Installing %1$s</string>
+    <string name="pkg_progress">%1$s of %2$s (%3$d%%)</string>
+    <string name="pkg_keep_open">Keep Duskfern open until it finishes.</string>
+    <string name="pkg_installed">Installed %1$s in:\n%2$s\n\nIt is now in your library.</string>
+    <string name="pkg_installed_patch">Installed the update for %1$s in:\n%2$s</string>
+    <string name="pkg_failed">Could not install the PKG: %1$s</string>
+    <string name="pkg_cancelled">Installation cancelled. The partly unpacked folder is still in your library folder; delete it or install again.</string>
+    <string name="pkg_cannot_open">The file could not be opened.</string>
+    <string name="pkg_no_space">Not enough free space: the PKG is %1$s and only %2$s is free.</string>
+    <string name="ps4_aot_translate">Translate ahead of time</string>
+    <string name="ps4_aot_translate_desc">Turns the game\'s PS4 code into ARM code for this phone once, on the phone, so it doesn\'t have to be translated while you play. Run it again after playing to cover more of the game.</string>
+    <string name="ps4_aot_delete">Delete translated code</string>
+    <string name="ps4_aot_delete_desc">Removes this game\'s ahead-of-time translated code and the record of what still needs translating.</string>
+    <string name="ps4_aot_deleted">Translated code deleted.</string>
+    <string name="ps4_aot_starting">Translating %1$s ahead of time…</string>
+    <string name="ps4_aot_progress">Translating %1$s ahead of time… %2$d%%</string>
+    <string name="ps4_aot_done">Translation finished. The game now uses the translated code when you play it.</string>
+    <string name="ps4_memory">PS4 memory reported to the game</string>
+    <string name="ps4_memory_desc">How much memory the game is told the PS4 has. Many games size their memory use from this, so a lower value can stop the phone running out of memory. Too low and the game may refuse to start or crash.</string>
+    <string name="ps4_memory_full">Full (5.1 GB)</string>
+    <string name="ps4_memory_gb">%1$.1f GB</string>
+    <string name="ps4_textures">Texture quality</string>
+    <string name="ps4_textures_desc" formatted="false">Big textures can leave out their largest, sharpest level: Half uses about 75 % less memory for them and Quarter about 94 % less, at the cost of blurrier surfaces. Auto is Half on phones with 12 GB of RAM or less.</string>
+    <string name="ps4_textures_auto">Auto</string>
+    <string name="ps4_textures_full">Full</string>
+    <string name="ps4_textures_half">Half</string>
+    <string name="ps4_textures_quarter">Quarter</string>
+    <string name="play_not_found">%1$s is not in your library</string>
+    <string name="show_stats">Show FPS and memory</string>
+    <string name="show_stats_desc">Frame rate, memory the game uses and memory your phone has left, in a corner while you play</string>
+    <string name="stats_line">%1$.0f FPS · game %2$d MB + %3$d MB swapped · free %4$d MB</string>
+    <string name="source_code">Source code</string>
+    <string name="source_link" translatable="false">https://github.com/Hcode91/Duskfern</string>
+</resources>

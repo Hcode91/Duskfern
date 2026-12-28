@@ -1,0 +1,21 @@
+build/
+.cxx/
+.gradle/
+.idea/
+*.iml
+local.properties
+.externalNativeBuild/
+__pycache__/
+*.apk
+*.aab
+*.log
+
+# Added by the workflow from the core runtime release
+android/app/src/main/assets/ps4/
+android/app/src/main/jniLibs/
+
+# Game dumps and console firmware: never commit these
+*.pkg
+*.prx
+*.sprx
+eboot.bin

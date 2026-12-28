@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Builds the PS4 core (shadPS4 for ARM64 with FEX) from the commit named in CORE_REF, together
+# with the Linux runtime it runs in, and publishes them as the release "core-<commit>". The APK
+# workflow bundles that release, so this only runs when CORE_REF changes. It ends by starting
+# the APK build of the same branch.
+
+name: Build core
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'CORE_REF'
+      - '.github/workflows/build-core.yml'
+
+concurrency:
+  group: core-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    container:
+      image: debian:trixie
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Install git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl ccache zstd
+          git config --global --add safe.directory '*'
+
+      - name: Check out the app
+        uses: actions/checkout@v4
+        with:
+          path: app
+
+      - name: Read the core commit
+        id: rev
+        run: |
+          sha=$(tr -d '[:space:]' < app/CORE_REF)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tag=core-$(echo "$sha" | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the core
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.rev.outputs.sha }}
+          path: core
+          submodules: false
+
+      # externals/mesa-kosmickrisp is the macOS Vulkan driver, only built on Apple, but it pulls
+      # in a full Mesa clone that takes over 30 minutes. Skip it.
+      - name: Check out core submodules
+        working-directory: core
+        run: |
+          set -eu
+          git submodule init
+          git config submodule.externals/mesa-kosmickrisp.update none
+          git -c protocol.version=2 submodule update --init --depth 1 --recursive --jobs 8
+
+      - name: Install build dependencies
+        working-directory: core
+        env:
+          BACHATA_INSIDE_DEBIAN_CONTAINER: '1'
+        run: |
+          bash runtime/scripts/install-debian-runtime-deps.sh
+          # The Vortek client build looks for Vulkan headers here.
+          mkdir -p runtime/sources/mesa
+          ln -sfn "$PWD/externals/vulkan-headers/include" runtime/sources/mesa/include
+
+      - name: Restore compiler cache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: core-ccache-${{ github.run_id }}
+          restore-keys: core-ccache-
+
+      - name: Build core and runtime
+        working-directory: core
+        env:
+          CCACHE_MAXSIZE: 3G
+          CCACHE_COMPRESS: 'true'
+          CCACHE_COMPILERCHECK: '%compiler% --version'
+          CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime,time_macros,pch_defines
+        run: |
+          set -eu
+          # Inside the container the workspace is $GITHUB_WORKSPACE, not github.workspace.
+          export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache" CCACHE_BASEDIR="$GITHUB_WORKSPACE"
+          # ccache's compiler symlinks, not a CMake launcher: with the build's own ccache
+          # detection a launcher made ccache try to run "ccache" as the compiler.
+          update-ccache-symlinks
+          export PATH="/usr/lib/ccache:$PATH"
+          ccache -z
+          bash runtime/scripts/build-runtime-debian.sh
+          ccache -s
+
+      - name: Collect runtime files
+        run: |
+          set -eu
+          mkdir -p dist
+          cp core/android/BachataS4/app/src/main/assets/runtime/runtime.zip dist/
+          cp core/android/BachataS4/app/src/main/assets/runtime/manifest.json dist/
+          # Android only lets apps execute files from the APK's native library folder, so the
+          # glibc loader ships there; everything else stays inside runtime.zip.
+          cp core/android/BachataS4/core/runtime/src/main/jniLibs/arm64-v8a/libbachata_host_loader.so \
+            dist/libps4_host_loader.so
+          ls -l dist
+
+      - name: Publish the core release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.rev.outputs.tag }}
+          target_commitish: ${{ steps.rev.outputs.sha }}
+          name: PS4 core ${{ steps.rev.outputs.tag }}
+          body: |
+            The shadPS4 ARM64 core and its Linux runtime, bundled into Duskfern's APK. Not an app:
+            there is nothing to install here.
+            Source: ${{ github.server_url }}/${{ github.repository }}/tree/${{ steps.rev.outputs.sha }}
+          prerelease: true
+          make_latest: false
+          files: dist/*
+
+      - name: Build the APK with this core
+        run: |
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GH_REPO/actions/workflows/build-apk.yml/dispatches" \
+            -d "{\"ref\":\"${GITHUB_REF_NAME}\"}"
