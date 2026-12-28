@@ -63,6 +63,12 @@ public:
     void FillBuffer(VAddr address, u32 num_bytes, u32 value, bool is_gds);
     void CopyBuffer(VAddr dst, VAddr src, u32 num_bytes, bool dst_gds, bool src_gds);
     u32 ReadDataFromGds(u32 gsd_offset);
+    /// Stores a GDS counter to guest memory without waiting for the GPU.
+    void StoreGdsToMemory(VAddr dst, u32 gds_offset);
+    /// Waits until the CPU can see every counter stored so far.
+    void FinishGdsStores();
+    /// The same, if one of them is close to this address.
+    void FinishGdsStores(VAddr address, u64 size);
     bool InvalidateMemory(VAddr addr, u64 size);
     bool ReadMemory(VAddr addr, u64 size);
     void ProcessDownloadImages();
@@ -110,6 +116,7 @@ private:
     bool BindResources(const Pipeline* pipeline);
     std::unique_ptr<VideoCore::Buffer> IsolateReadConstGuestBuffer(VAddr addr, u64 size);
     void RetireIsolatedReadConstSnapshots();
+    void AddIndirectBarrier(VideoCore::Buffer& buffer);
 
     void ResetBindings() {
         for (auto& image_id : bound_images) {

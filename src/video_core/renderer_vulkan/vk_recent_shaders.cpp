@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <deque>
 #include <mutex>
@@ -13,12 +14,19 @@
 namespace Vulkan {
 
 namespace {
-constexpr std::size_t MaxShaders = 8;
+constexpr std::size_t MaxShaders = 16;
 constexpr std::size_t WordsPerLine = 24;
 
 std::mutex mutex;
 std::deque<std::pair<std::string, std::vector<u32>>> recent;
 bool logged{};
+
+// More than a frame of a busy scene.
+constexpr std::size_t MaxWork = 4096;
+constexpr std::size_t MaxLoggedWork = 1200;
+std::array<RecentWork, MaxWork> work_ring{};
+u64 work_count{};
+std::function<u64()> work_finished_tick;
 } // namespace
 
 void RememberShader(std::string name, std::span<const u32> code) {
@@ -26,6 +34,39 @@ void RememberShader(std::string name, std::span<const u32> code) {
     recent.emplace_back(std::move(name), std::vector<u32>{code.begin(), code.end()});
     if (recent.size() > MaxShaders) {
         recent.pop_front();
+    }
+}
+
+void RememberWork(const RecentWork& work) {
+    // No lock: only the thread that records the game's work calls this.
+    work_ring[work_count++ % MaxWork] = work;
+}
+
+void SetRecentWorkProgress(std::function<u64()> finished_tick) {
+    std::scoped_lock lk{mutex};
+    work_finished_tick = std::move(finished_tick);
+}
+
+static void LogUnfinishedWork() {
+    if (!work_finished_tick) {
+        return;
+    }
+    const u64 finished = work_finished_tick();
+    std::fprintf(stderr, "DUSKFERN_WORK finished=%llu\n",
+                 static_cast<unsigned long long>(finished));
+    std::size_t lines = 0;
+    const u64 first = work_count > MaxWork ? work_count - MaxWork : 0;
+    for (u64 i = first; i < work_count && lines < MaxLoggedWork; ++i) {
+        const RecentWork& work = work_ring[i % MaxWork];
+        if (work.tick <= finished) {
+            continue;
+        }
+        ++lines;
+        std::fprintf(stderr, "DUSKFERN_WORK %llu %s %llx %llx %u %u %u\n",
+                     static_cast<unsigned long long>(work.tick), work.kind,
+                     static_cast<unsigned long long>(work.shaders[0]),
+                     static_cast<unsigned long long>(work.shaders[1]), work.counts[0],
+                     work.counts[1], work.counts[2]);
     }
 }
 
@@ -48,6 +89,7 @@ void LogRecentShaders() {
         }
         std::fprintf(stderr, "DUSKFERN_SHADER end %s\n", name.c_str());
     }
+    LogUnfinishedWork();
     std::fflush(stderr);
 }
 

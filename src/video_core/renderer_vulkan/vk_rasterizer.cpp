@@ -12,6 +12,7 @@
 #include "video_core/renderer_vulkan/readconst_snapshot_diag.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
+#include "video_core/renderer_vulkan/vk_recent_shaders.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_hle.h"
 
@@ -50,9 +51,12 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_,
         liverpool->BindRasterizer(this);
     }
     memory->SetRasterizer(this);
+    SetRecentWorkProgress([this] { return scheduler.KnownGpuTick(); });
 }
 
-Rasterizer::~Rasterizer() = default;
+Rasterizer::~Rasterizer() {
+    SetRecentWorkProgress({});
+}
 
 void Rasterizer::CpSync() {
     scheduler.EndRendering();
@@ -193,6 +197,16 @@ void Rasterizer::EliminateFastClear() {
     ScopeMarkerEnd();
 }
 
+static void RememberDraw(const Scheduler& scheduler, const GraphicsPipeline& pipeline,
+                         const char* kind, u32 count, u32 instances) {
+    const auto* pixel = pipeline.GetStages()[u32(Shader::LogicalStage::Fragment)];
+    RememberWork({.tick = scheduler.CurrentTick(),
+                  .kind = kind,
+                  .shaders = {pipeline.GetStage(Shader::LogicalStage::Vertex).pgm_hash,
+                              pixel ? pixel->pgm_hash : 0},
+                  .counts = {count, instances, 0}});
+}
+
 void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
     RENDERER_TRACE;
 
@@ -238,9 +252,18 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
                     instance_offset);
     }
     DebugState.IncDrawCall();
+    RememberDraw(scheduler, *pipeline, is_indexed ? "draw-indexed" : "draw", regs.num_indices,
+                 regs.num_instances.NumInstances());
 
     ResetBindings();
     RetireIsolatedReadConstSnapshots();
+}
+
+void Rasterizer::AddIndirectBarrier(VideoCore::Buffer& buffer) {
+    if (auto barrier = buffer.GetBarrier(vk::AccessFlagBits2::eIndirectCommandRead,
+                                         vk::PipelineStageFlagBits2::eDrawIndirect)) {
+        buffer_barriers.emplace_back(*barrier);
+    }
 }
 
 void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u32 stride,
@@ -277,6 +300,12 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
     if (count_address != 0) {
         std::tie(count_buffer, count_base) = buffer_cache.ObtainBuffer(count_address, 4, false);
     }
+    // The counts often come from a compute shader. Without a barrier the GPU can read them too
+    // early, and with garbage for a count it draws until the driver gives up on it.
+    AddIndirectBarrier(*buffer);
+    if (count_buffer != nullptr && count_buffer != buffer) {
+        AddIndirectBarrier(*count_buffer);
+    }
 
     pipeline->BindResources(set_writes, buffer_barriers, push_data);
     UpdateDynamicState(pipeline, is_indexed);
@@ -309,6 +338,8 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
         }
         DebugState.IncDrawCall();
     }
+    RememberDraw(scheduler, *pipeline, is_indexed ? "draw-indexed-indirect" : "draw-indirect",
+                 max_count, 0);
 
     ResetBindings();
     RetireIsolatedReadConstSnapshots();
@@ -341,6 +372,10 @@ void Rasterizer::DispatchDirect() {
     cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline->Handle());
     cmdbuf.dispatch(cs_program.dim_x, cs_program.dim_y, cs_program.dim_z);
     DebugState.IncDispatch();
+    RememberWork({.tick = scheduler.CurrentTick(),
+                  .kind = "dispatch",
+                  .shaders = {cs.pgm_hash, 0},
+                  .counts = {cs_program.dim_x, cs_program.dim_y, cs_program.dim_z}});
 
     ResetBindings();
 }
@@ -361,6 +396,7 @@ void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
     }
 
     const auto [buffer, base] = buffer_cache.ObtainBuffer(address + offset, size, false);
+    AddIndirectBarrier(*buffer);
 
     scheduler.EndRendering();
     pipeline->BindResources(set_writes, buffer_barriers, push_data);
@@ -369,6 +405,10 @@ void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
     cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline->Handle());
     cmdbuf.dispatchIndirect(buffer->Handle(), base);
     DebugState.IncDispatch();
+    RememberWork({.tick = scheduler.CurrentTick(),
+                  .kind = "dispatch-indirect",
+                  .shaders = {pipeline->GetStage(Shader::LogicalStage::Compute).pgm_hash, 0},
+                  .counts = {}});
 
     ResetBindings();
 }
@@ -636,6 +676,18 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Binding
             if (desc.buffer_type == Shader::BufferType::GdsBuffer) {
                 const auto* gds_buf = buffer_cache.GetGdsBuffer();
                 buffer_infos.emplace_back(gds_buf->Handle(), 0, gds_buf->SizeBytes());
+                if (stage.stage == Shader::Stage::Compute) {
+                    buffer_barriers.emplace_back(vk::BufferMemoryBarrier2{
+                        .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+                        .srcAccessMask = vk::AccessFlagBits2::eMemoryWrite,
+                        .dstStageMask = vk::PipelineStageFlagBits2::eComputeShader,
+                        .dstAccessMask = vk::AccessFlagBits2::eShaderRead |
+                                         vk::AccessFlagBits2::eShaderWrite,
+                        .buffer = gds_buf->Handle(),
+                        .offset = 0,
+                        .size = gds_buf->SizeBytes(),
+                    });
+                }
             } else if (desc.buffer_type == Shader::BufferType::Flatbuf) {
                 auto& vk_buffer = buffer_cache.GetUtilityBuffer(VideoCore::MemoryUsage::Stream);
                 const u32 ubo_size = stage.flattened_ud_buf.size() * sizeof(u32);
@@ -685,10 +737,18 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Binding
             ASSERT(adjust % 4 == 0);
             push_data.AddOffset(binding.buffer, adjust);
             buffer_infos.emplace_back(vk_buffer->Handle(), offset_aligned, size + adjust);
+            // Compute passes that update the same buffer one after another have to be kept apart,
+            // even though the buffer is used the same way each time.
+            const bool updated_by_compute =
+                desc.is_written && stage.stage == Shader::Stage::Compute;
+            vk::AccessFlags2 access = desc.is_written ? vk::AccessFlagBits2::eShaderWrite
+                                                      : vk::AccessFlagBits2::eShaderRead;
+            if (updated_by_compute) {
+                access |= vk::AccessFlagBits2::eShaderRead;
+            }
             if (auto barrier =
-                    vk_buffer->GetBarrier(desc.is_written ? vk::AccessFlagBits2::eShaderWrite
-                                                          : vk::AccessFlagBits2::eShaderRead,
-                                          vk::PipelineStageFlagBits2::eAllCommands)) {
+                    vk_buffer->GetBarrier(access, vk::PipelineStageFlagBits2::eAllCommands, 0,
+                                          updated_by_compute)) {
                 buffer_barriers.emplace_back(*barrier);
             }
             if (desc.is_written && desc.is_formatted) {
@@ -1139,6 +1199,29 @@ u32 Rasterizer::ReadDataFromGds(u32 gds_offset) {
     u32 value;
     std::memcpy(&value, gds_buf->mapped_data.data() + gds_offset, sizeof(u32));
     return value;
+}
+
+void Rasterizer::StoreGdsToMemory(VAddr dst, u32 gds_offset) {
+    if (!IsMapped(dst, sizeof(u32))) {
+        // Not memory the GPU can write.
+        scheduler.Finish();
+        const u32 value = ReadDataFromGds(gds_offset);
+        std::memcpy(std::bit_cast<void*>(dst), &value, sizeof(value));
+        return;
+    }
+    buffer_cache.StoreGdsToMemory(dst, gds_offset);
+}
+
+void Rasterizer::FinishGdsStores() {
+    if (buffer_cache.HasPendingGdsStores()) {
+        scheduler.Finish();
+    }
+}
+
+void Rasterizer::FinishGdsStores(VAddr address, u64 size) {
+    if (buffer_cache.HasPendingGdsStore(address, size)) {
+        scheduler.Finish();
+    }
 }
 
 bool Rasterizer::InvalidateMemory(VAddr addr, u64 size) {

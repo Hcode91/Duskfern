@@ -813,6 +813,10 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 const auto* event_eos = reinterpret_cast<const PM4CmdEventWriteEos*>(header);
                 if (rasterizer) {
                     rasterizer->ProcessDownloadImages();
+                    if (event_eos->command == PM4CmdEventWriteEos::Command::SignalFence) {
+                        // The game may read stored counters once it sees the fence.
+                        rasterizer->FinishGdsStores();
+                    }
                 }
                 event_eos->SignalFence([](void* address, u64 data, u32 num_bytes) {
                     auto* memory = Core::Memory::Instance();
@@ -823,9 +827,10 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 if (event_eos->command == PM4CmdEventWriteEos::Command::GdsStore) {
                     ASSERT(event_eos->size == 1);
                     if (rasterizer) {
-                        rasterizer->Finish();
-                        const u32 value = rasterizer->ReadDataFromGds(event_eos->gds_index);
-                        *event_eos->Address() = value;
+                        // The game's effects store several particle counts every frame, so waiting
+                        // for the GPU here cost a large part of the frame.
+                        rasterizer->StoreGdsToMemory(event_eos->Address<VAddr>(),
+                                                     event_eos->gds_index);
                     }
                 }
                 break;
@@ -834,6 +839,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 const auto* event_eop = reinterpret_cast<const PM4CmdEventWriteEop*>(header);
                 if (rasterizer) {
                     rasterizer->ProcessDownloadImages();
+                    rasterizer->FinishGdsStores();
                 }
                 event_eop->SignalFence(
                     [](void* address, u64 data, u32 num_bytes) {
@@ -886,6 +892,9 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 ASSERT(write_data->dst_sel.Value() == 2 || write_data->dst_sel.Value() == 5);
                 const u32 data_size = (header->type3.count.Value() - 2) * 4;
                 u64* address = write_data->Address<u64*>();
+                if (rasterizer) {
+                    rasterizer->FinishGdsStores(std::bit_cast<VAddr>(address), data_size);
+                }
                 if (!write_data->wr_one_addr.Value()) {
                     MaybeRecordVideoOutLabelLock(vo_port, address, write_data->data, data_size);
                     std::memcpy(address, write_data->data, data_size);
@@ -971,6 +980,9 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 }
                 u64 wait_iterations = 0;
                 while (!wait_reg_mem->Test(regs.reg_array)) {
+                    if (rasterizer) {
+                        rasterizer->FinishGdsStores();
+                    }
 #ifdef ENABLE_BACHATA_RUNTIME
                     if (ShouldLogStallIteration(++wait_iterations)) {
                         const bool is_memory = wait_reg_mem->mem_space.Value() ==
@@ -1398,6 +1410,9 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             }
             u64 wait_iterations = 0;
             while (!wait_reg_mem->Test(regs.reg_array)) {
+                if (rasterizer) {
+                    rasterizer->FinishGdsStores();
+                }
 #ifdef ENABLE_BACHATA_RUNTIME
                 if (ShouldLogStallIteration(++wait_iterations)) {
                     const bool is_memory = wait_reg_mem->mem_space.Value() ==
@@ -1423,6 +1438,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             const auto* release_mem = reinterpret_cast<const PM4CmdReleaseMem*>(header);
             if (rasterizer) {
                 rasterizer->ProcessDownloadImages();
+                rasterizer->FinishGdsStores();
             }
             release_mem->SignalFence(
                 [pipe_id = queue.pipe_id] {

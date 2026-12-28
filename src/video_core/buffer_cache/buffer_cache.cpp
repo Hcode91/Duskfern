@@ -20,6 +20,8 @@
 #include "video_core/staging_diag.h"
 #include "video_core/texture_cache/texture_cache.h"
 
+#include <vk_mem_alloc.h>
+
 namespace VideoCore {
 
 static constexpr size_t DataShareBufferSize = 64_KB;
@@ -400,6 +402,70 @@ void BufferCache::CopyBuffer(VAddr dst, VAddr src, u32 num_bytes, bool dst_gds, 
         .bufferMemoryBarrierCount = 2,
         .pBufferMemoryBarriers = buf_barriers_after,
     });
+}
+
+void BufferCache::StoreGdsToMemory(VAddr dst, u32 gds_offset) {
+    CopyBuffer(dst, gds_offset, sizeof(u32), false, true);
+
+    // The counter changes again later in the frame, so keep the value it has now.
+    const auto [download, offset] = download_buffer.Map(sizeof(u32));
+    download_buffer.Commit();
+    const vk::BufferCopy region = {
+        .srcOffset = gds_offset,
+        .dstOffset = offset,
+        .size = sizeof(u32),
+    };
+    const auto cmdbuf = scheduler.CommandBuffer();
+    // CopyBuffer left the counter ready for shaders. Shader writes before it are already visible
+    // to transfers.
+    cmdbuf.copyBuffer(gds_buffer.Handle(), download_buffer.Handle(), region);
+    // The game stores a counter between passes that use each other's results. Keep all of the work
+    // before it ahead of everything after it.
+    const vk::MemoryBarrier2 barrier = {
+        .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+        .srcAccessMask = vk::AccessFlagBits2::eMemoryWrite,
+        .dstStageMask =
+            vk::PipelineStageFlagBits2::eAllCommands | vk::PipelineStageFlagBits2::eHost,
+        .dstAccessMask = vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite |
+                         vk::AccessFlagBits2::eHostRead,
+    };
+    cmdbuf.pipelineBarrier2(vk::DependencyInfo{
+        .memoryBarrierCount = 1,
+        .pMemoryBarriers = &barrier,
+    });
+
+    const u64 number = ++next_gds_store;
+    pending_gds_stores[dst] = number;
+    scheduler.DeferOperation([this, dst, number, download, offset] {
+        const auto it = pending_gds_stores.find(dst);
+        if (it == pending_gds_stores.end() || it->second != number) {
+            // Stored again since. That value is on its way.
+            return;
+        }
+        pending_gds_stores.erase(it);
+        if (!IsRegionGpuModified(dst, sizeof(u32))) {
+            // The game wrote here itself in the meantime.
+            return;
+        }
+        auto* memory = Core::Memory::Instance();
+        if (!memory->IsValidMapping(dst, sizeof(u32))) {
+            return;
+        }
+        if (!download_buffer.is_coherent) {
+            vmaInvalidateAllocation(instance.GetAllocator(), download_buffer.buffer.allocation,
+                                    offset, sizeof(u32));
+        }
+        if (!memory->TryWriteBacking(std::bit_cast<void*>(dst), download, sizeof(u32))) {
+            std::memcpy(std::bit_cast<void*>(dst), download, sizeof(u32));
+        }
+    });
+}
+
+bool BufferCache::HasPendingGdsStore(VAddr address, u64 size) const {
+    // Modified memory is tracked in pages, so a write near the counter also affects it.
+    constexpr u64 PageSize = 16_KB;
+    const auto it = pending_gds_stores.lower_bound(Common::AlignDown(address, PageSize));
+    return it != pending_gds_stores.end() && it->first < Common::AlignUp(address + size, PageSize);
 }
 
 std::pair<Buffer*, u32> BufferCache::ObtainBuffer(VAddr device_addr, u32 size, bool is_written,

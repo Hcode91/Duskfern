@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <map>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -127,6 +128,18 @@ public:
     /// Performs buffer to buffer data copy on the GPU.
     void CopyBuffer(VAddr dst, VAddr src, u32 num_bytes, bool dst_gds, bool src_gds);
 
+    /// Stores a GDS counter to guest memory on the GPU, in order with the rest of its work. The
+    /// CPU's copy of the value follows once the GPU gets there.
+    void StoreGdsToMemory(VAddr dst, u32 gds_offset);
+
+    /// True if a counter stored near this address has not reached the CPU's memory yet.
+    bool HasPendingGdsStore(VAddr address, u64 size) const;
+
+    /// True if any stored counter has not reached the CPU's memory yet.
+    bool HasPendingGdsStores() const {
+        return !pending_gds_stores.empty();
+    }
+
     /// Obtains a buffer for the specified region.
     [[nodiscard]] std::pair<Buffer*, u32> ObtainBuffer(VAddr gpu_addr, u32 size, bool is_written,
                                                        bool is_texel_buffer = false,
@@ -222,6 +235,8 @@ private:
     StreamBuffer staging_buffer;
     StreamBuffer stream_buffer;
     StreamBuffer download_buffer;
+    std::map<VAddr, u64> pending_gds_stores; ///< Address to number of its latest store
+    u64 next_gds_store{};
     StreamBuffer device_buffer;
     Buffer gds_buffer;
     Buffer fallback_buffer; ///< Bound in place of guest buffers at unusable addresses.

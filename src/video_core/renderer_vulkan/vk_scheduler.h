@@ -374,6 +374,11 @@ public:
     /// Ends current rendering scope.
     void EndRendering();
 
+    /// The last submission the GPU is known to have finished, without asking the driver.
+    u64 KnownGpuTick() const noexcept {
+        return master_semaphore.KnownGpuTick();
+    }
+
     /// Returns the current render state.
     const RenderState& GetRenderState() const {
         return render_state;
