@@ -3,6 +3,11 @@
 
 #pragma once
 
+#include <chrono>
+#include <source_location>
+#include <unordered_map>
+#include <unordered_set>
+
 #include <memory>
 #include <vector>
 
@@ -66,9 +71,10 @@ public:
     /// Stores a GDS counter to guest memory without waiting for the GPU.
     void StoreGdsToMemory(VAddr dst, u32 gds_offset);
     /// Waits until the CPU can see every counter stored so far.
-    void FinishGdsStores();
+    void FinishGdsStores(std::source_location where = std::source_location::current());
     /// The same, if one of them is close to this address.
-    void FinishGdsStores(VAddr address, u64 size);
+    void FinishGdsStores(VAddr address, u64 size,
+                         std::source_location where = std::source_location::current());
     bool InvalidateMemory(VAddr addr, u64 size);
     bool ReadMemory(VAddr addr, u64 size);
     void ProcessDownloadImages();
@@ -118,6 +124,12 @@ private:
     void RetireIsolatedReadConstSnapshots();
     void AddIndirectBarrier(VideoCore::Buffer& buffer);
 
+    /// Effects that build their own vertices from buffers shaders filled. When the contents are
+    /// wrong they can keep the GPU busy for seconds, so the first draws of each are run alone and
+    /// timed, and what they read is logged. Returns true if this draw is being watched.
+    bool BeginWatchedDraw(const GraphicsPipeline& pipeline, VAddr indirect_args);
+    void EndWatchedDraw(const GraphicsPipeline& pipeline);
+
     void ResetBindings() {
         for (auto& image_id : bound_images) {
             texture_cache.GetImage(image_id).binding = {};
@@ -161,6 +173,14 @@ private:
     boost::container::static_vector<BufferBindingInfo, Shader::NUM_BUFFERS> buffer_bindings;
     std::vector<std::unique_ptr<VideoCore::Buffer>> isolated_readconst_buffers;
     u32 isolated_readconst_hits{};
+    struct WatchedPipeline {
+        u32 draws;
+        u32 slow_logs;
+        bool slow;
+    };
+    std::unordered_map<const GraphicsPipeline*, WatchedPipeline> watched_pipelines;
+    std::unordered_set<u64> skipped_dispatches;
+    std::chrono::steady_clock::time_point watched_draw_start{};
     using ImageBindingInfo = std::pair<VideoCore::ImageId, VideoCore::TextureCache::ImageDesc>;
     boost::container::small_vector<ImageBindingInfo, Shader::NUM_IMAGES> image_bindings;
     bool fault_process_pending{};

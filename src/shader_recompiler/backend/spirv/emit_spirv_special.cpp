@@ -65,12 +65,35 @@ void ConvertPositionToClipSpace(EmitContext& ctx) {
     ctx.OpStore(ctx.output_position, vector);
 }
 
+// Games hide geometry by giving its vertices a position that is not a number, which this console's
+// GPU drops. Vulkan leaves the result undefined, so put such vertices outside the view instead.
+static void MoveInvalidPositionOutside(EmitContext& ctx) {
+    const Id position{ctx.OpLoad(ctx.F32[4], ctx.output_position)};
+    // Compare the bits, because compilers may assume that a float is always a number.
+    const auto splat = [&](u32 value) {
+        const Id id{ctx.ConstU32(value)};
+        return ctx.ConstantComposite(ctx.U32[4], id, id, id, id);
+    };
+    const Id bits{ctx.OpBitcast(ctx.U32[4], position)};
+    const Id magnitude{ctx.OpBitwiseAnd(ctx.U32[4], bits, splat(0x7fffffffU))};
+    const Id is_nan{ctx.OpAny(
+        ctx.U1[1], ctx.OpUGreaterThan(ctx.U1[4], magnitude, splat(0x7f800000U)))};
+    const Id two{ctx.ConstF32(2.f)};
+    const Id outside{ctx.ConstantComposite(ctx.F32[4], two, two, two, ctx.ConstF32(1.f))};
+    const Id all{ctx.OpCompositeConstruct(ctx.U1[4], is_nan, is_nan, is_nan, is_nan)};
+    ctx.OpStore(ctx.output_position, ctx.OpSelect(ctx.F32[4], all, outside, position));
+}
+
 void EmitEpilogue(EmitContext& ctx) {
     if (ctx.stage == Stage::Vertex && ctx.runtime_info.vs_info.emulate_depth_negative_one_to_one) {
         ConvertDepthMode(ctx);
     }
     if (ctx.stage == Stage::Vertex && ctx.runtime_info.vs_info.clip_disable) {
         ConvertPositionToClipSpace(ctx);
+    }
+    if (ctx.stage == Stage::Vertex && ctx.info.stores.GetAny(IR::Attribute::Position0) &&
+        Sirit::ValidId(ctx.output_position)) {
+        MoveInvalidPositionOutside(ctx);
     }
 }
 

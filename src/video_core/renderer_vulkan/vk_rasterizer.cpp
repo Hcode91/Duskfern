@@ -222,6 +222,7 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
         return;
     }
 
+    const bool watched = BeginWatchedDraw(*pipeline, 0);
     PrepareRenderState(pipeline);
     if (!BindResources(pipeline)) {
         return;
@@ -254,9 +255,78 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
     DebugState.IncDrawCall();
     RememberDraw(scheduler, *pipeline, is_indexed ? "draw-indexed" : "draw", regs.num_indices,
                  regs.num_instances.NumInstances());
+    if (watched) {
+        EndWatchedDraw(*pipeline);
+    }
 
     ResetBindings();
     RetireIsolatedReadConstSnapshots();
+}
+
+bool Rasterizer::BeginWatchedDraw(const GraphicsPipeline& pipeline, VAddr indirect_args) {
+    constexpr u32 AlwaysWatched = 2;
+    constexpr u32 MaxSlowLogs = 6;
+    constexpr u32 MaxPeek = 64_KB;
+    const auto& vertex = pipeline.GetStage(Shader::LogicalStage::Vertex);
+    if (pipeline.GetFetchShader() || vertex.buffers.size() < 5) {
+        return false;
+    }
+    auto& entry = watched_pipelines[&pipeline];
+    const u32 draws = entry.draws++;
+    if (draws >= AlwaysWatched && !entry.slow) {
+        return false;
+    }
+    if (draws == 0 || (entry.slow && entry.slow_logs <= MaxSlowLogs)) {
+        std::vector<u32> data;
+        const auto log = [&](const char* what, VAddr address, u64 size) {
+            const u32 peek = Common::AlignDown(static_cast<u32>(std::min<u64>(size, MaxPeek)), 4);
+            if (address == 0 || peek == 0 || !IsMapped(address, peek)) {
+                return;
+            }
+            const bool gpu = buffer_cache.IsRegionGpuModified(address, peek);
+            const bool cpu = buffer_cache.IsRegionCpuModified(address, peek);
+            data.resize(peek / sizeof(u32));
+            buffer_cache.PeekBuffer(address, std::as_writable_bytes(std::span{data}));
+            const auto set = std::ranges::count_if(data, [](u32 value) { return value != 0; });
+            std::string head;
+            for (std::size_t i = 0; i < std::min<std::size_t>(data.size(), 12); ++i) {
+                head += fmt::format(" {:x}", data[i]);
+            }
+            LOG_INFO(Render_Vulkan,
+                     "effect vs={:#x} draw={} {} addr={:#x} size={:#x} gpu={} cpu={} set={}/{}:{}",
+                     vertex.pgm_hash, draws, what, address, size, gpu, cpu, set, data.size(), head);
+        };
+        if (indirect_args != 0) {
+            log("args", indirect_args, 5 * sizeof(u32));
+        }
+        for (const auto& desc : vertex.buffers) {
+            if (desc.IsSpecial()) {
+                continue;
+            }
+            const auto sharp = desc.GetSharp(vertex);
+            if (sharp.base_address != 0 && sharp.GetSize() > 0) {
+                log(sharp.GetStride() == 0 ? "raw" : "buffer", sharp.base_address,
+                    memory->ClampRangeSize(sharp.base_address, sharp.GetSize()));
+            }
+        }
+    }
+    scheduler.Finish();
+    watched_draw_start = std::chrono::steady_clock::now();
+    return true;
+}
+
+void Rasterizer::EndWatchedDraw(const GraphicsPipeline& pipeline) {
+    scheduler.Finish();
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - watched_draw_start)
+                             .count();
+    auto& entry = watched_pipelines[&pipeline];
+    entry.slow = elapsed >= 15;
+    if (entry.slow && entry.slow_logs++ < 40) {
+        LOG_WARNING(Render_Vulkan, "effect vs={:#x} draw={} took {} ms",
+                    pipeline.GetStage(Shader::LogicalStage::Vertex).pgm_hash, entry.draws - 1,
+                    elapsed);
+    }
 }
 
 void Rasterizer::AddIndirectBarrier(VideoCore::Buffer& buffer) {
@@ -281,6 +351,7 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
         return;
     }
 
+    const bool watched = BeginWatchedDraw(*pipeline, arg_address + offset);
     PrepareRenderState(pipeline);
     if (!BindResources(pipeline)) {
         return;
@@ -340,6 +411,9 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
     }
     RememberDraw(scheduler, *pipeline, is_indexed ? "draw-indexed-indirect" : "draw-indirect",
                  max_count, 0);
+    if (watched) {
+        EndWatchedDraw(*pipeline);
+    }
 
     ResetBindings();
     RetireIsolatedReadConstSnapshots();
@@ -504,7 +578,11 @@ bool Rasterizer::IsComputeMetaClear(const Pipeline* pipeline) {
             const VAddr address = desc.GetSharp(info).base_address;
             if (!desc.IsSpecial() && desc.is_written && texture_cache.ClearMeta(address)) {
                 // Assume all slices were updates
-                LOG_TRACE(Render_Vulkan, "Metadata update skipped");
+                if (skipped_dispatches.insert(info.pgm_hash).second) {
+                    LOG_INFO(Render_Vulkan,
+                             "cs {:#x} skipped as a metadata clear, addr={:#x} size={:#x}",
+                             info.pgm_hash, address, desc.GetSharp(info).GetSize());
+                }
                 return true;
             }
         }
@@ -1212,15 +1290,15 @@ void Rasterizer::StoreGdsToMemory(VAddr dst, u32 gds_offset) {
     buffer_cache.StoreGdsToMemory(dst, gds_offset);
 }
 
-void Rasterizer::FinishGdsStores() {
+void Rasterizer::FinishGdsStores(std::source_location where) {
     if (buffer_cache.HasPendingGdsStores()) {
-        scheduler.Finish();
+        scheduler.Finish(where);
     }
 }
 
-void Rasterizer::FinishGdsStores(VAddr address, u64 size) {
+void Rasterizer::FinishGdsStores(VAddr address, u64 size, std::source_location where) {
     if (buffer_cache.HasPendingGdsStore(address, size)) {
-        scheduler.Finish();
+        scheduler.Finish(where);
     }
 }
 

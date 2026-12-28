@@ -813,10 +813,6 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 const auto* event_eos = reinterpret_cast<const PM4CmdEventWriteEos*>(header);
                 if (rasterizer) {
                     rasterizer->ProcessDownloadImages();
-                    if (event_eos->command == PM4CmdEventWriteEos::Command::SignalFence) {
-                        // The game may read stored counters once it sees the fence.
-                        rasterizer->FinishGdsStores();
-                    }
                 }
                 event_eos->SignalFence([](void* address, u64 data, u32 num_bytes) {
                     auto* memory = Core::Memory::Instance();
@@ -839,7 +835,11 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 const auto* event_eop = reinterpret_cast<const PM4CmdEventWriteEop*>(header);
                 if (rasterizer) {
                     rasterizer->ProcessDownloadImages();
-                    rasterizer->FinishGdsStores();
+                    // The game reads stored counters after the interrupt. A fence without one only
+                    // keeps the GPU's own work in order, which our copy of the counter already is.
+                    if (event_eop->int_sel != InterruptSelect::None) {
+                        rasterizer->FinishGdsStores();
+                    }
                 }
                 event_eop->SignalFence(
                     [](void* address, u64 data, u32 num_bytes) {
@@ -1438,7 +1438,9 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             const auto* release_mem = reinterpret_cast<const PM4CmdReleaseMem*>(header);
             if (rasterizer) {
                 rasterizer->ProcessDownloadImages();
-                rasterizer->FinishGdsStores();
+                if (release_mem->int_sel != InterruptSelect::None) {
+                    rasterizer->FinishGdsStores();
+                }
             }
             release_mem->SignalFence(
                 [pipe_id = queue.pipe_id] {

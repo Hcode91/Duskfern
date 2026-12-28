@@ -461,6 +461,42 @@ void BufferCache::StoreGdsToMemory(VAddr dst, u32 gds_offset) {
     });
 }
 
+void BufferCache::PeekBuffer(VAddr address, std::span<std::byte> out) {
+    const u32 size = static_cast<u32>(out.size());
+    Buffer& buffer = slot_buffers[FindBuffer(address, size)];
+    SynchronizeBuffer(buffer, address, size, false, false);
+    const auto [download, offset] = download_buffer.Map(size);
+    download_buffer.Commit();
+    scheduler.EndRendering();
+    const auto cmdbuf = scheduler.CommandBuffer();
+    const vk::MemoryBarrier2 barrier = {
+        .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+        .srcAccessMask = vk::AccessFlagBits2::eMemoryWrite,
+        .dstStageMask =
+            vk::PipelineStageFlagBits2::eAllCommands | vk::PipelineStageFlagBits2::eHost,
+        .dstAccessMask = vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite |
+                         vk::AccessFlagBits2::eHostRead,
+    };
+    const vk::DependencyInfo dependency = {
+        .memoryBarrierCount = 1,
+        .pMemoryBarriers = &barrier,
+    };
+    cmdbuf.pipelineBarrier2(dependency);
+    cmdbuf.copyBuffer(buffer.Handle(), download_buffer.Handle(),
+                      vk::BufferCopy{
+                          .srcOffset = buffer.Offset(address),
+                          .dstOffset = offset,
+                          .size = size,
+                      });
+    cmdbuf.pipelineBarrier2(dependency);
+    scheduler.Finish();
+    if (!download_buffer.is_coherent) {
+        vmaInvalidateAllocation(instance.GetAllocator(), download_buffer.buffer.allocation, offset,
+                                size);
+    }
+    std::memcpy(out.data(), download, size);
+}
+
 bool BufferCache::HasPendingGdsStore(VAddr address, u64 size) const {
     // Modified memory is tracked in pages, so a write near the counter also affects it.
     constexpr u64 PageSize = 16_KB;

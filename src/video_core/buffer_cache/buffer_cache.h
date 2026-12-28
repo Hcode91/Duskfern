@@ -132,6 +132,9 @@ public:
     /// CPU's copy of the value follows once the GPU gets there.
     void StoreGdsToMemory(VAddr dst, u32 gds_offset);
 
+    /// Reads memory the way the GPU sees it. Waits for the GPU, so only for diagnostics.
+    void PeekBuffer(VAddr address, std::span<std::byte> out);
+
     /// True if a counter stored near this address has not reached the CPU's memory yet.
     bool HasPendingGdsStore(VAddr address, u64 size) const;
 

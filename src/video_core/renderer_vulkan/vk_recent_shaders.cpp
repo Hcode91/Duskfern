@@ -14,7 +14,7 @@
 namespace Vulkan {
 
 namespace {
-constexpr std::size_t MaxShaders = 16;
+constexpr std::size_t MaxShaders = 64;
 constexpr std::size_t WordsPerLine = 24;
 
 std::mutex mutex;
