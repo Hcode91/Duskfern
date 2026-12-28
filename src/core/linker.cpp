@@ -27,6 +27,8 @@
 #include "core/libraries/kernel/memory.h"
 #include "core/libraries/kernel/threads.h"
 #include "core/libraries/libc_internal/libc_internal.h"
+#include "core/libraries/kernel/threads/pthread.h"
+#include "core/libraries/kernel/threads/pthread_stack_placement.h"
 #include "core/libraries/sysmodule/sysmodule.h"
 #include "core/linker.h"
 #include "core/memory.h"
@@ -393,10 +395,11 @@ constexpr std::size_t FexTemporaryStackSize = 1_MB;
 
 class GuestStackMapping final {
 public:
-    GuestStackMapping(MemoryManager& memory_, std::size_t size_, std::string_view name)
+    GuestStackMapping(MemoryManager& memory_, std::size_t size_, std::string_view name,
+                      VAddr search_from = 0)
         : memory{memory_}, size{size_} {
         void* mapped{};
-        const auto result = memory.MapMemory(&mapped, 0, size, MemoryProt::CpuReadWrite,
+        const auto result = memory.MapMemory(&mapped, search_from, size, MemoryProt::CpuReadWrite,
                                              MemoryMapFlags::NoFlags, VMAType::Stack, name);
         if (result == ORBIS_OK) {
             base = reinterpret_cast<VAddr>(mapped);
@@ -626,14 +629,29 @@ Linker::GuestFunctionResult Linker::RunGuestMain(EntryParams* params) {
         stackSize = std::clamp<std::size_t>(*proc->main_thread_stack_size, 64_KB, 64_MB);
         stackSize = Common::AlignUp(stackSize, 16_KB);
     }
-    GuestStackMapping stack{*memory, stackSize, "FEX main guest stack"};
-    if (!stack.IsValid()) {
-        return GuestExecutionFailure{GuestExecutionStage::Mapping,
-                                     stack.Error() == 0 ? ENOMEM : stack.Error()};
+    // The game has to run on the stack its thread attributes describe. Unity's garbage collector
+    // scans from the main thread's stack pointer up to the stack end it gets from
+    // pthread_attr_get_np. With the two on different stacks it read gigabytes of unrelated memory
+    // as if it were stack, and crashed at the first unmapped page (Have a Nice Death).
+    auto& attr = Libraries::Kernel::g_curthread->attr;
+    std::optional<GuestStackMapping> largerStack;
+    if (attr.stackaddr_attr == nullptr || attr.stacksize_attr < stackSize) {
+        largerStack.emplace(*memory, stackSize, "FEX main guest stack",
+                            Libraries::Kernel::FexStackWindow);
+        if (!largerStack->IsValid()) {
+            return GuestExecutionFailure{GuestExecutionStage::Mapping,
+                                         largerStack->Error() == 0 ? ENOMEM
+                                                                   : largerStack->Error()};
+        }
+        attr.stackaddr_attr = reinterpret_cast<void*>(largerStack->Top() - stackSize);
+        attr.stacksize_attr = stackSize;
     }
+    const VAddr stackTop = reinterpret_cast<VAddr>(attr.stackaddr_attr) + attr.stacksize_attr;
+    LOG_INFO(Core_Linker, "main thread stack {} size={:#x} (game asked for {:#x})",
+             fmt::ptr(attr.stackaddr_attr), attr.stacksize_attr, stackSize);
 
     EntryParams guestParams = *params;
-    auto cursor = stack.Top();
+    auto cursor = stackTop;
     for (int index = params->argc - 1; index >= 0; --index) {
         if (params->argv[index] == nullptr) {
             guestParams.argv[index] = nullptr;

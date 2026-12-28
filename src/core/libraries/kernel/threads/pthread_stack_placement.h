@@ -15,6 +15,9 @@ constexpr VAddr kUsrStackTop = 0x7EFFF8000ULL;
 constexpr VAddr kHostOverlapStackMin = 0x7E0000000ULL;
 constexpr VAddr kHostOverlapStackMax = 0x800000000ULL;
 
+// Where guest thread stacks are searched for under FEX, well above the game's heap.
+constexpr VAddr FexStackWindow = 0x600000000ULL;
+
 [[nodiscard]] inline bool PthreadStackOverlapsHost(VAddr addr, size_t size) {
     if (addr == 0 || size == 0) {
         return false;
