@@ -12,6 +12,7 @@ PATCH_PATH="${PROJECT_ROOT}/runtime/patches/fex-fexcore-only.patch"
 # changes FEXCore's public Context header, so unlike the patch above it stays applied: shadPS4
 # is compiled against these headers after this script.
 AOT_PATCH_PATH="${PROJECT_ROOT}/runtime/patches/fex-pocketoberon-aot.patch"
+RPMALLOC_PATCH_PATH="${PROJECT_ROOT}/runtime/patches/fex-duskfern-rpmalloc.patch"
 SMOKE_SOURCE="${PROJECT_ROOT}/runtime/probes/fexcore-smoke.cpp"
 VERIFIER="${PROJECT_ROOT}/runtime/tests/verify-fexcore-smoke-build.mjs"
 GUEST_ENGINE_SOURCE="${PROJECT_ROOT}/src/core/fex/fex_guest_engine.cpp"
@@ -53,6 +54,11 @@ fi
 FEX_URL=${FEX_LOCK[0]}
 FEX_REVISION=${FEX_LOCK[1]}
 
+# A build that ran here before left its allocator patch in the submodule.
+if [[ -e "${FEX_SOURCE}/External/rpmalloc/.git" ]]; then
+  git -C "${FEX_SOURCE}/External/rpmalloc" checkout --force -- .
+fi
+
 bash "${PROJECT_ROOT}/runtime/scripts/checkout-component.sh" fex "${FEX_URL}" "${FEX_REVISION}"
 
 FEX_SUBMODULES=(
@@ -82,6 +88,7 @@ PATCH_APPLIED=1
 if ! git -C "${FEX_SOURCE}" apply -R --check "${AOT_PATCH_PATH}" 2>/dev/null; then
   git -C "${FEX_SOURCE}" apply "${AOT_PATCH_PATH}"
 fi
+git -C "${FEX_SOURCE}/External/rpmalloc" apply "${RPMALLOC_PATCH_PATH}"
 
 cmake -S "${FEX_SOURCE}" -B "${BUILD_DIR}" -G Ninja \
   -DCMAKE_SYSTEM_NAME=Linux \
