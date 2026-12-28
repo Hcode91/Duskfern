@@ -9,11 +9,24 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.w3c.dom.Element
 
-enum class TrophyGrade { Platinum, Gold, Silver, Bronze, Unknown }
+enum class TrophyGrade {
+    Platinum, Gold, Silver, Bronze, Unknown;
+
+    companion object {
+        /** From the letter the PS4 uses. */
+        fun of(letter: String) = when (letter) {
+            "P" -> Platinum
+            "G" -> Gold
+            "S" -> Silver
+            "B" -> Bronze
+            else -> Unknown
+        }
+    }
+}
 
 data class Trophy(
     val id: Int,
-    /** Empty when the set was read without a trophy key. */
+    /** Empty without a trophy key and without a list of names for the game. */
     val name: String,
     val detail: String,
     val grade: TrophyGrade,
@@ -28,8 +41,8 @@ data class TrophySet(
     val npId: String,
     val iconPath: String?,
     val trophies: List<Trophy>,
-    /** Only the pictures could be read: names and grades are encrypted and need a trophy key. */
-    val picturesOnly: Boolean,
+    /** Names and grades are missing: they are encrypted in the game and no list has them. */
+    val unnamed: Boolean,
 )
 
 /** A game that has been started in the app, for the Trophies tab. */
@@ -48,7 +61,7 @@ data class TrophyGame(
  * Reads the trophy files the core keeps in [filesDir]: a set per game, unpacked when the game
  * starts, and the player's progress. The games started so far are remembered here.
  */
-class Trophies(filesDir: File) {
+class Trophies(filesDir: File, private val names: TrophyNames = TrophyNames.None) {
     private val coreDir = File(filesDir, "ps4/home/.local/share/shadPS4")
     private val startedDir = File(filesDir, "ps4/started")
     private val keysFile = File(coreDir, "keys.json")
@@ -81,10 +94,12 @@ class Trophies(filesDir: File) {
             runCatching {
                 val json = JSONObject(file.readText())
                 val ids = json.getJSONArray("np_ids")
-                val sets = (0 until ids.length()).mapNotNull { load(ids.getString(it), language) }
+                val titleId = json.getString("title_id")
+                val title = json.getString("title")
+                val sets = (0 until ids.length()).mapNotNull { load(ids.getString(it), language, titleId, title) }
                 TrophyGame(
-                    titleId = json.getString("title_id"),
-                    title = json.getString("title"),
+                    titleId = titleId,
+                    title = title,
                     iconPath = json.getString("icon").takeIf { File(it).isFile } ?: sets.firstOrNull()?.iconPath,
                     lastPlayed = json.getLong("last_played"),
                     sets = sets,
@@ -94,33 +109,30 @@ class Trophies(filesDir: File) {
         .sortedByDescending { it.lastPlayed }
 
     /** One trophy set, or null while the core has not unpacked it. */
-    fun load(npId: String, language: Int): TrophySet? = runCatching {
+    fun load(npId: String, language: Int, titleId: String, title: String): TrophySet? = runCatching {
         val dir = File(coreDir, "trophy/$npId")
         val xml = File(dir, "Xml")
         val icons = File(dir, "Icons")
         val picturesOnly = File(xml, "icons_only").exists()
-        val names = if (picturesOnly) emptyMap() else {
+        val ownNames = if (picturesOnly) emptyMap() else {
             val file = File(xml, "TROP_%02d.XML".format(language)).takeIf { it.isFile } ?: File(xml, "TROP.XML")
             trophyNodes(file).associateBy { it.id }
         }
         val progress = File(coreDir, "home/$USER_ID/trophy/$npId.xml").takeIf { it.isFile } ?: File(xml, "TROPCONF.XML")
+        val nodes = trophyNodes(progress)
+        val listed = if (picturesOnly) names.find(titleId, title, nodes.map { it.id }.toSet()) else null
         TrophySet(
             npId = npId,
             iconPath = File(icons, "ICON0.PNG").takeIf { it.isFile }?.path,
-            picturesOnly = picturesOnly,
-            trophies = trophyNodes(progress).map { node ->
+            unnamed = picturesOnly && listed == null,
+            trophies = nodes.map { node ->
+                val entry = listed?.get(node.id)
                 Trophy(
                     id = node.id,
-                    name = names[node.id]?.child("name").orEmpty(),
-                    detail = names[node.id]?.child("detail").orEmpty(),
-                    grade = when (node.getAttribute("ttype")) {
-                        "P" -> TrophyGrade.Platinum
-                        "G" -> TrophyGrade.Gold
-                        "S" -> TrophyGrade.Silver
-                        "B" -> TrophyGrade.Bronze
-                        else -> TrophyGrade.Unknown
-                    },
-                    hidden = node.getAttribute("hidden") == "yes",
+                    name = entry?.name ?: ownNames[node.id]?.child("name").orEmpty(),
+                    detail = entry?.detail ?: ownNames[node.id]?.child("detail").orEmpty(),
+                    grade = entry?.grade ?: TrophyGrade.of(node.getAttribute("ttype")),
+                    hidden = entry?.hidden ?: (node.getAttribute("hidden") == "yes"),
                     earnedAt = if (node.getAttribute("unlockstate") == "true") {
                         node.getAttribute("timestamp").toLongOrNull() ?: 0L
                     } else null,

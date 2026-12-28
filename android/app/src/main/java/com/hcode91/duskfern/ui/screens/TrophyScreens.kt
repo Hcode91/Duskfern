@@ -187,7 +187,7 @@ fun TrophyListScreen(game: TrophyGame, hasKey: Boolean, onClose: () -> Unit) {
     ) {
         ScreenHeader(game.title, onBack = onClose)
         if (game.total > 0) Progress(game)
-        if (game.sets.any { it.picturesOnly }) {
+        if (game.sets.any { it.unnamed }) {
             Text(
                 stringResource(if (hasKey) R.string.trophies_key_pending else R.string.trophies_pictures_only),
                 style = MaterialTheme.typography.bodySmall, color = Dusk.TextSecondary,

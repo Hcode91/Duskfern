@@ -25,8 +25,8 @@ Bachata S4 unless they happen there too.
 ## Game options
 
 - **Trophies:** a Trophies tab lists every game you have started, with its earned and locked trophies,
-  and a message shows when you earn one. The names and grades inside a game are encrypted; without
-  your own trophy key the trophies are tracked by picture.
+  and a message shows when you earn one. The names and grades inside a game are encrypted, so they
+  come from lists: see [trophy names](docs/trophy-names.md). Games without one are tracked by picture.
 - **Texture quality:** half or quarter leaves out the largest version of big textures, which saves
   a lot of memory. Automatic uses half on devices with 12 GB of RAM or less.
 - **Memory for the game:** tells the game the PS4 has less memory, so some games ask for less.

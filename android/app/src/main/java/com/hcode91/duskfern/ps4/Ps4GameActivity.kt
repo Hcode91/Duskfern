@@ -64,6 +64,7 @@ import com.hcode91.duskfern.Settings
 import com.hcode91.duskfern.TouchControlsMode
 import com.hcode91.duskfern.Trophies
 import com.hcode91.duskfern.Trophy
+import com.hcode91.duskfern.TrophyNames
 import com.hcode91.duskfern.deviceConsoleLanguage
 import com.hcode91.duskfern.ui.components.TouchpadOverlay
 import com.hcode91.duskfern.ui.components.VpadEditBar
@@ -138,7 +139,7 @@ class Ps4GameActivity : PadActivity() {
         val driverLibrary = driver?.let { File(it.dir, it.library).path }
 
         val translate = intent.getBooleanExtra(EXTRA_AOT_GENERATE, false)
-        val trophies = Trophies(filesDir)
+        val trophies = Trophies(filesDir, TrophyNames.of(this))
         if (!translate) {
             val gameDir = File(elf).absoluteFile.parentFile
             if (gameDir != null) lifecycleScope.launch(Dispatchers.IO) {
@@ -183,7 +184,7 @@ class Ps4GameActivity : PadActivity() {
             }
 
             override fun onTrophies(npId: String, ids: List<Int>) {
-                val set = trophies.load(npId, language) ?: return
+                val set = trophies.load(npId, language, titleId, titleName) ?: return
                 val earned = ids.mapNotNull { id -> set.trophies.firstOrNull { it.id == id } }
                 runOnUiThread { earnedTrophies += earned }
             }

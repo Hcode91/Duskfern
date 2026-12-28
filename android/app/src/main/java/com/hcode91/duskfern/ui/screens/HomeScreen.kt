@@ -81,6 +81,7 @@ import com.hcode91.duskfern.AUTO_LANGUAGE
 import com.hcode91.duskfern.CoreOption
 import com.hcode91.duskfern.Trophies
 import com.hcode91.duskfern.TrophyGame
+import com.hcode91.duskfern.TrophyNames
 import com.hcode91.duskfern.deviceConsoleLanguage
 import com.hcode91.duskfern.R
 import com.hcode91.duskfern.Settings
@@ -127,7 +128,7 @@ fun HomeScreen(
     var trophySelected by remember { mutableIntStateOf(0) }
     var trophiesOpen by remember { mutableStateOf(false) }
     var trophyRead by remember { mutableIntStateOf(0) }
-    val trophyFiles = androidx.compose.ui.platform.LocalContext.current.filesDir
+    val trophyContext = androidx.compose.ui.platform.LocalContext.current
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
         trophyRead++
         onPauseOrDispose { }
@@ -136,7 +137,7 @@ fun HomeScreen(
         if (tab != TrophyTab) return@produceState
         val language = settings.coreOption(CoreOption.Language)
             .let { if (it == AUTO_LANGUAGE) deviceConsoleLanguage() else it }.toInt()
-        value = withContext(Dispatchers.IO) { Trophies(trophyFiles).games(language) }
+        value = withContext(Dispatchers.IO) { Trophies(trophyContext.filesDir, TrophyNames.of(trophyContext)).games(language) }
     }
     val openTrophies = trophyGames?.getOrNull(trophySelected)?.takeIf { trophiesOpen }
     val current = games.getOrNull(selected.coerceIn(0, (games.size - 1).coerceAtLeast(0)))
@@ -277,7 +278,7 @@ fun HomeScreen(
         }
 
         openTrophies?.let { game ->
-            val hasKey = remember(game) { Trophies(trophyFiles).hasKey }
+            val hasKey = remember(game) { Trophies(trophyContext.filesDir).hasKey }
             TrophyListScreen(game, hasKey, onClose = { trophiesOpen = false })
         }
 

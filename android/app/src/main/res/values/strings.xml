@@ -173,7 +173,7 @@
     <string name="trophies_empty_desc">Games show up here on their own once you start them.</string>
     <string name="trophies_none">No trophies found for this game</string>
     <string name="trophies_earned">%1$d of %2$d earned</string>
-    <string name="trophies_pictures_only">Names, descriptions and grades are encrypted in the game. They show once you add your trophy key in Settings, System. Trophies are tracked either way.</string>
+    <string name="trophies_pictures_only">Names, descriptions and grades are encrypted in the game, and there is no list for this one yet. Trophies are tracked either way.</string>
     <string name="trophies_key_pending">Start the game once to read the names with your trophy key. If they still don\'t show, the key is wrong.</string>
     <string name="trophy_number">Trophy %1$d</string>
     <string name="trophy_hidden">Hidden trophy</string>

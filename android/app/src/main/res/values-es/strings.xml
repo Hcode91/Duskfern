@@ -141,7 +141,7 @@
     <string name="trophies_empty_desc">Los juegos aparecen aquí solos cuando los inicias.</string>
     <string name="trophies_none">No se han encontrado trofeos en este juego</string>
     <string name="trophies_earned">%1$d de %2$d conseguidos</string>
-    <string name="trophies_pictures_only">Los nombres, las descripciones y las categorías están cifrados en el juego. Se muestran al añadir tu clave de trofeos en Ajustes, Sistema. Los trofeos se registran igualmente.</string>
+    <string name="trophies_pictures_only">Los nombres, las descripciones y las categorías están cifrados en el juego, y aún no hay una lista para este. Los trofeos se registran igualmente.</string>
     <string name="trophies_key_pending">Inicia el juego una vez para leer los nombres con tu clave de trofeos. Si siguen sin aparecer, la clave no es correcta.</string>
     <string name="trophy_number">Trofeo %1$d</string>
     <string name="trophy_hidden">Trofeo oculto</string>
