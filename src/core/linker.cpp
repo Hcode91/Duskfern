@@ -245,7 +245,9 @@ static void RegisterAotModule(Module* module) {
 // PocketOberon: translate every module of the game ahead of time, then exit. Modules the game
 // only loads later (for example Unity's Il2CppUserAssemblies.prx) are loaded here as well.
 void Linker::GenerateAotCaches() {
-    const auto game_dir = m_modules[0]->file.parent_path();
+    // The eboot is loaded by its guest path (/app0/eboot.bin); the folders below are host paths.
+    auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+    const auto game_dir = mnt->GetHostPath(m_modules[0]->file.generic_string()).parent_path();
     // An update folder (CUSA00000-patch / -UPDATE) holds the newer eboot.bin but usually not
     // sce_module: the libraries stay in the base game folder, so both are searched.
     std::vector<std::filesystem::path> game_dirs{game_dir};

@@ -1284,13 +1284,22 @@ set(EMULATOR src/emulator.cpp
 )
 
 # shadNet protobuf generation
+# protoc has to run on the build machine, so cross builds are given a native one.
+set(PROTOC_EXECUTABLE "" CACHE FILEPATH "Native protoc, required when cross-compiling")
+if (PROTOC_EXECUTABLE)
+    set(SHADNET_PROTOC "${PROTOC_EXECUTABLE}")
+elseif (CMAKE_CROSSCOMPILING)
+    message(FATAL_ERROR "PROTOC_EXECUTABLE must name a native protoc when cross-compiling")
+else()
+    set(SHADNET_PROTOC protobuf::protoc)
+endif()
 set(SHADNET_PROTO_OUT "${CMAKE_CURRENT_BINARY_DIR}/shadnet_proto_gen")
 file(MAKE_DIRECTORY "${SHADNET_PROTO_OUT}")
 add_custom_command(
     OUTPUT
         "${SHADNET_PROTO_OUT}/shadnet.pb.cc"
         "${SHADNET_PROTO_OUT}/shadnet.pb.h"
-    COMMAND protobuf::protoc
+    COMMAND ${SHADNET_PROTOC}
         "--proto_path=${CMAKE_CURRENT_SOURCE_DIR}/src/shadnet"
         "--cpp_out=${SHADNET_PROTO_OUT}"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/shadnet/shadnet.proto"

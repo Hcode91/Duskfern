@@ -268,6 +268,11 @@ bool Instance::CreateDevice() {
     ASSERT_MSG(robustness2_features.nullDescriptor,
                "Required Vulkan feature unavailable: nullDescriptor");
 
+    // shadPS4 0.19 and later keep all guest buffers in sparse memory. Record whether this driver
+    // could run them.
+    LOG_INFO(Render_Vulkan, "- sparseBinding: {}, sparseResidencyBuffer: {}",
+             features.sparseBinding, features.sparseResidencyBuffer);
+
     // Optional
     maintenance_8 = add_extension(VK_KHR_MAINTENANCE_8_EXTENSION_NAME);
     attachment_feedback_loop = add_extension(VK_EXT_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_EXTENSION_NAME);

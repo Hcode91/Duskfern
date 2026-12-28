@@ -144,10 +144,11 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
     if (index == 3) {
         const auto& fios_dir = EmulatorSettings.GetSysModulesDir() / game_info->GameSerial();
         const auto& staged_sprx = fios_dir / "libSceFios2.sprx";
-        const auto& game_prx = mnt->GetHostPath("/app0/sce_module/libSceFios2.prx");
+        const std::filesystem::path game_prx = "/app0/sce_module/libSceFios2.prx";
+        auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
         const auto choice = DecideFios2Module(std::filesystem::exists(staged_sprx),
                                               std::filesystem::exists(fios_dir / "libSceFios2.use-hle"),
-                                              std::filesystem::exists(game_prx));
+                                              mnt->Exists(game_prx.string()));
         if (choice != Fios2ModuleChoice::Hle) {
             const auto& lle_path = choice == Fios2ModuleChoice::StagedLle ? staged_sprx : game_prx;
             LOG_INFO(Loader, "Loading libSceFios2 LLE from {}", lle_path.string());

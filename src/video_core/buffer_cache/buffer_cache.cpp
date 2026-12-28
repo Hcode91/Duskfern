@@ -39,6 +39,7 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
       download_buffer{instance, scheduler, MemoryUsage::Download, DownloadBufferSize},
       device_buffer{instance, scheduler, MemoryUsage::DeviceLocal, DeviceBufferSize},
       gds_buffer{instance, scheduler, MemoryUsage::Stream, 0, AllFlags, DataShareBufferSize},
+      fallback_buffer{instance, scheduler, MemoryUsage::DeviceLocal, 0, AllFlags, 16},
       bda_pagetable_buffer{instance, scheduler, MemoryUsage::DeviceLocal,
                            0,        AllFlags,  BDA_PAGETABLE_SIZE} {
     Vulkan::SetObjectName(instance.GetDevice(), gds_buffer.Handle(), "GDS Buffer");
@@ -407,7 +408,7 @@ std::pair<Buffer*, u32> BufferCache::ObtainBuffer(VAddr device_addr, u32 size, b
     // directly; Driveclub 3D entry did that and SIGSEGV'd (Android exit 133).
     if (!AmdGpu::GpuBufferCopySourceUsable(device_addr, size)) {
         LOG_ERROR(Render_Vulkan, "ObtainBuffer rejected addr={:#x} size={}", device_addr, size);
-        return {&slot_buffers[NULL_BUFFER_ID], 0};
+        return {&fallback_buffer, 0};
     }
     // For read-only buffers use device local stream buffer to reduce renderpass breaks.
     if (!is_written && size <= CACHING_PAGESIZE && !IsRegionGpuModified(device_addr, size)) {

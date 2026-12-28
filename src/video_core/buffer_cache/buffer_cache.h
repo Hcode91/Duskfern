@@ -224,6 +224,7 @@ private:
     StreamBuffer download_buffer;
     StreamBuffer device_buffer;
     Buffer gds_buffer;
+    Buffer fallback_buffer; ///< Bound in place of guest buffers at unusable addresses.
     Buffer bda_pagetable_buffer;
     Common::SlotVector<Buffer> slot_buffers;
 

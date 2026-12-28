@@ -25,6 +25,22 @@ clang++ -std=c++23 \
   -Wl,--build-id=sha1 \
   "$font_embed_source" -o "$host_font_embed"
 test -x "$host_font_embed"
+# protoc runs during the build, so it is built for this machine from the same protobuf sources.
+host_protoc_build="$host_tools_dir/protobuf"
+cmake -S "$project_root/externals/protobuf" -B "$host_protoc_build" -G Ninja \
+  -DCMAKE_C_COMPILER=clang \
+  -DCMAKE_CXX_COMPILER=clang++ \
+  -DCMAKE_CXX_STANDARD=17 \
+  -DCMAKE_BUILD_TYPE=Release \
+  -Dprotobuf_BUILD_TESTS=OFF \
+  -Dprotobuf_BUILD_EXAMPLES=OFF \
+  -Dprotobuf_INSTALL=OFF \
+  -Dprotobuf_WITH_ZLIB=OFF \
+  -Dprotobuf_FORCE_FETCH_DEPENDENCIES=ON
+cmake --build "$host_protoc_build" --target protoc
+host_protoc="$host_protoc_build/protoc"
+test -x "$host_protoc"
+
 sdl_patch="$project_root/runtime/patches/sdl3-embedded-x11.patch"
 if git -C "$project_root/externals/sdl3" apply --check "$sdl_patch"; then
   git -C "$project_root/externals/sdl3" apply "$sdl_patch"
@@ -73,6 +89,7 @@ cmake -S "$project_root" -B "$build_dir" -G Ninja \
   -DX11_Xext_LIB:FILEPATH="$arm64_xext_lib" \
   -DXEXT_LIB:FILEPATH="$arm64_xext_lib" \
   -DIMGUI_FONT_EMBED_EXECUTABLE="$host_font_embed" \
+  -DPROTOC_EXECUTABLE="$host_protoc" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
   -DCMAKE_AR="$llvm_ar" \
