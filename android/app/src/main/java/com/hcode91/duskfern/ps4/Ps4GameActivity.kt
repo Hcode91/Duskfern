@@ -209,7 +209,7 @@ class Ps4GameActivity : PadActivity() {
     }
 
     private fun fail(message: String) {
-        val tail = runCatching { logFile.readLines().takeLast(40).joinToString("\n") }.getOrDefault("")
+        val tail = runCatching { logFile.readLines().takeWhile { !it.startsWith("[Duskfern.Exit] app messages") }.takeLast(40).joinToString("\n") }.getOrDefault("")
         phase = Phase.Failed(message, tail, logFile.path)
         InputRouter.setRouteToUi(true)
         // The error screen explains this one; nothing is left for the launcher to report.

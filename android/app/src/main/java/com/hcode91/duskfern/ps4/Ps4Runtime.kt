@@ -6,6 +6,7 @@ package com.hcode91.duskfern.ps4
 import android.content.Context
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
 /**
@@ -51,6 +52,7 @@ object Ps4Runtime {
      * Unpacks the runtime if it is missing or from an older APK. Slow the first time (a few
      * hundred MB); [onProgress] gets the number of files written so far.
      */
+    @Synchronized
     fun ensureInstalled(context: Context, onProgress: (Int) -> Unit = {}): File {
         val root = root(context)
         val stamp = File(root, ".runtime-version")
@@ -83,5 +85,38 @@ object Ps4Runtime {
         stamp.writeText(version)
         onProgress(count)
         return root
+    }
+
+    /**
+     * Compares the unpacked files with the checksums in the APK's manifest, and makes the next
+     * launch unpack the runtime again if any differ. Returns the names of the damaged files.
+     */
+    fun checkFiles(context: Context): List<String> {
+        val root = root(context)
+        val files = JSONObject(context.assets.open(ASSET_MANIFEST).bufferedReader().use { it.readText() })
+            .getJSONArray("files")
+        val bad = mutableListOf<String>()
+        for (i in 0 until files.length()) {
+            val entry = files.getJSONObject(i)
+            val expected = entry.optString("sha256")
+            if (expected.isEmpty()) continue
+            val path = entry.getString("path")
+            if (runCatching { sha256(File(root, path)) }.getOrNull() != expected) bad += path
+        }
+        if (bad.isNotEmpty()) File(root, ".runtime-version").delete()
+        return bad
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(1 shl 16)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 }

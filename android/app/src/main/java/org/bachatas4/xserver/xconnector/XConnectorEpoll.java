@@ -84,9 +84,11 @@ public class XConnectorEpoll {
             else requestHandler.handleRequest(client);
         }
         catch (IOException e) {
+            android.util.Log.w("Duskfern-X", "closing a client connection", e);
             killConnection(client);
         }
         catch (RuntimeException e) {
+            android.util.Log.e("Duskfern-X", "request failed, closing the client connection", e);
             // Called from native pollThread via CallVoidMethod. An uncaught Java
             // exception leaves a pending exception and CheckJNI aborts the process.
             killConnection(client);
