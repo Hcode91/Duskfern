@@ -169,6 +169,9 @@ class Ps4Session(
         val command = buildList {
             add(loader.path)
             add("--library-path"); add(libPath)
+            // Reports crashes that happen before the core has set up its own crash handlers.
+            val crashCatcher = File(context.applicationInfo.nativeLibraryDir, "libps4_crashcatch.so")
+            if (crashCatcher.exists()) { add("--preload"); add(crashCatcher.path) }
             add(File(host, "shadps4-arm64-fex").path)
             add("-g"); add(ebootPath)
             // Same as BachataS4: the game folder doubles as the per-game override root.
