@@ -247,6 +247,8 @@ class Ps4Session(
             var lastFrames = 0L
             var lastAt = android.os.SystemClock.elapsedRealtime()
             val started = android.os.SystemClock.elapsedRealtime()
+            var lastGpuAt = started
+            var lastGpuFrames = 0L
             while (runCatching { proc.exitValue() }.isFailure) {
                 // t= seconds since the core started, so runs can be compared by time.
                 val seconds = (android.os.SystemClock.elapsedRealtime() - started) / 1000
@@ -259,6 +261,9 @@ class Ps4Session(
                 // Every 10 s, which address ranges of the core hold that memory.
                 if (tick++ % 5 == 2) line += largestMappings()
                 line += busiestThreads(now)
+                line += gpuLoad(now - lastGpuAt, frames - lastGpuFrames)
+                lastGpuAt = now
+                lastGpuFrames = frames
                 synchronized(outLock) { runCatching { out.write(line.toByteArray()); out.flush() } }
                 Log.i(TAG, line.trim())
                 Thread.sleep(2000)
@@ -310,6 +315,19 @@ class Ps4Session(
     }
 
     private var corePids: List<String> = emptyList()
+
+    /** GPU load, submissions and GPU time per frame, and the CPU clusters' current clocks. */
+    private fun gpuLoad(elapsedMs: Long, frames: Long): String = runCatching {
+        val load = vortek?.readGpuLoad() ?: return@runCatching ""
+        val us = java.util.Locale.US
+        val perFrame = if (frames > 0) load[0] / 100.0 * elapsedMs / frames else 0.0
+        val clocks = File("/sys/devices/system/cpu").listFiles().orEmpty()
+            .filter { it.name.matches(Regex("cpu\\d+")) }
+            .sortedBy { it.name.substring(3).toInt() }
+            .mapNotNull { runCatching { File(it, "cpufreq/scaling_cur_freq").readText().trim().toLong() / 1000 }.getOrNull() }
+        "[Duskfern.Gpu] busy=%.0f%% submits=%.0f gpu per frame=%.1fms cpu clocks=".format(us, load[0], load[1], perFrame) +
+            clocks.joinToString("/") + "MHz\n"
+    }.getOrDefault("")
 
     private val threadTicks = HashMap<String, Long>()
     private var threadTicksAt = 0L

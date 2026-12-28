@@ -2,6 +2,7 @@
 #include <libgen.h>
 #include <sys/stat.h>
 
+#include "gpu_meter.h"
 #include "vk_context.h"
 #include "vortek_serializer.h"
 #include "request_handler.h"
@@ -71,4 +72,16 @@ Java_com_hcode91_duskfern_ps4_VortekRenderer_handleExtraDataRequest(JNIEnv *env,
                                                                                          int requestId,
                                                                                          int requestLength) {
     return handleExtraDataRequest((VkContext*)contextPtr, requestId, requestLength);
+}
+
+// How busy the GPU was since the last call: {percent, submissions}, or null if unknown.
+JNIEXPORT jfloatArray JNICALL
+Java_com_hcode91_duskfern_ps4_VortekRenderer_readGpuLoad(JNIEnv *env, jobject obj) {
+    float percent = 0.0f;
+    int submits = 0;
+    if (!GpuMeter_read(&percent, &submits)) return NULL;
+    const jfloat values[2] = {percent, (jfloat)submits};
+    jfloatArray result = (*env)->NewFloatArray(env, 2);
+    if (result) (*env)->SetFloatArrayRegion(env, result, 0, 2, values);
+    return result;
 }
