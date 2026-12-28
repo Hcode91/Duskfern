@@ -29,7 +29,7 @@ android {
             cmake {
                 arguments += listOf("-DANDROID_STL=c++_static", "-DANDROID_PLATFORM=android-31")
                 targets += listOf(
-                    "bachata_xserver", "vortekrenderer",
+                    "bachata_xserver", "vortekrenderer", "ps4_crashcatch",
                     "main_hook", "file_redirect_hook", "gsl_alloc_hook", "hook_impl",
                 )
             }

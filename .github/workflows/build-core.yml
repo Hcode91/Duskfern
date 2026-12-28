@@ -21,7 +21,29 @@ permissions:
   contents: write
 
 jobs:
+  # Going back to an earlier core reuses its release instead of building the same source again.
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      published: ${{ steps.release.outputs.published }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="core-$(tr -d '[:space:]' < CORE_REF | cut -c1-12)"
+          assets=$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' || true)
+          published=true
+          for name in runtime.zip manifest.json libps4_host_loader.so; do
+            grep -qx "$name" <<< "$assets" || published=false
+          done
+          echo "$tag published: $published"
+          echo "published=$published" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: check
+    if: needs.check.outputs.published != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     container:
@@ -125,5 +147,6 @@ jobs:
           files: dist/*
 
   apk:
-    needs: build
+    needs: [check, build]
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     uses: ./.github/workflows/build-apk.yml

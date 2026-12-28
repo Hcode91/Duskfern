@@ -11,3 +11,6 @@ add_subdirectory(xserver)
 add_subdirectory(libadrenotools)
 
 add_subdirectory(vortek)
+
+# Preloaded into the PS4 core to report crashes before the core can do it itself.
+add_subdirectory(crashcatch)
