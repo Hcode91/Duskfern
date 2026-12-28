@@ -1,6 +1,11 @@
 // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <chrono>
+#include <map>
+#include <string>
+#include <string_view>
+
 #include "common/assert.h"
 #include "common/debug.h"
 #include "common/thread.h"
@@ -10,7 +15,50 @@
 
 namespace Vulkan {
 
-constexpr u64 MAX_IN_FLIGHT_SUBMISSIONS = 8;
+// Submissions the GPU may be behind before recording waits for it. A busy scene can take about 40
+// submissions per frame, so a small limit makes the CPU wait for the GPU in the middle of one.
+constexpr u64 MAX_IN_FLIGHT_SUBMISSIONS = 64;
+// Asking the driver how far the GPU is costs a system call, so only do it every few submissions.
+constexpr u64 TICK_REFRESH_INTERVAL = 8;
+
+namespace {
+
+// Which code submits work, for the log. Submitting in the middle of a frame splits render passes,
+// and waiting there leaves the GPU idle.
+class SubmitStats {
+public:
+    void Count(const std::source_location& where, bool waited) {
+        std::scoped_lock lk{mutex};
+        auto& entry = entries[{where.file_name(), where.line()}];
+        ++(waited ? entry.second : entry.first);
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last_log < std::chrono::seconds{10}) {
+            return;
+        }
+        std::string text;
+        for (const auto& [place, counts] : entries) {
+            const std::string_view file{place.first};
+            text += fmt::format(" {}:{}={}", file.substr(file.rfind('/') + 1), place.second,
+                                counts.first + counts.second);
+            if (counts.second != 0) {
+                text += fmt::format("(waited {})", counts.second);
+            }
+        }
+        LOG_INFO(Render_Vulkan, "submissions in the last {} s:{}",
+                 std::chrono::duration_cast<std::chrono::seconds>(now - last_log).count(), text);
+        entries.clear();
+        last_log = now;
+    }
+
+private:
+    std::mutex mutex;
+    std::map<std::pair<const char*, u32>, std::pair<u32, u32>> entries;
+    std::chrono::steady_clock::time_point last_log = std::chrono::steady_clock::now();
+};
+
+SubmitStats submit_stats;
+
+} // namespace
 
 std::mutex Scheduler::submit_mutex;
 
@@ -93,17 +141,19 @@ void Scheduler::EndRendering() {
     current_cmdbuf.endRendering();
 }
 
-void Scheduler::Flush(SubmitInfo& info) {
+void Scheduler::Flush(SubmitInfo& info, std::source_location where) {
+    submit_stats.Count(where, false);
     // When flushing, we only send data to the driver; no waiting is necessary.
     SubmitExecution(info);
 }
 
-void Scheduler::Flush() {
+void Scheduler::Flush(std::source_location where) {
     SubmitInfo info{};
-    Flush(info);
+    Flush(info, where);
 }
 
-void Scheduler::Finish() {
+void Scheduler::Finish(std::source_location where) {
+    submit_stats.Count(where, true);
     // When finishing, we need to wait for the submission to have executed on the device.
     const u64 presubmit_tick = CurrentTick();
     SubmitInfo info{};
@@ -112,11 +162,11 @@ void Scheduler::Finish() {
     PopPendingOperations();
 }
 
-void Scheduler::Wait(u64 tick) {
+void Scheduler::Wait(u64 tick, std::source_location where) {
     if (tick >= master_semaphore.CurrentTick()) {
         // Make sure we are not waiting for the current tick without signalling
         SubmitInfo info{};
-        Flush(info);
+        Flush(info, where);
     }
     master_semaphore.Wait(tick);
 }
@@ -156,6 +206,10 @@ void Scheduler::AllocateWorkerCommandBuffers() {
 void Scheduler::SubmitExecution(SubmitInfo& info) {
     std::scoped_lock lk{submit_mutex};
     const u64 signal_value = master_semaphore.NextTick();
+    if (signal_value > TICK_REFRESH_INTERVAL &&
+        !master_semaphore.IsFree(signal_value - TICK_REFRESH_INTERVAL)) {
+        master_semaphore.Refresh();
+    }
     if (signal_value > MAX_IN_FLIGHT_SUBMISSIONS) {
         master_semaphore.Wait(signal_value - MAX_IN_FLIGHT_SUBMISSIONS);
     }

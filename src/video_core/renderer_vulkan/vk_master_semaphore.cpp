@@ -5,6 +5,7 @@
 #include <cstdio>
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
+#include "video_core/renderer_vulkan/vk_recent_shaders.h"
 
 #include "common/assert.h"
 
@@ -65,7 +66,14 @@ void MasterSemaphore::Wait(u64 tick) {
         .pValues = &tick,
     };
 
-    while (instance.GetDevice().waitSemaphores(&wait_info, WAIT_TIMEOUT) != vk::Result::eSuccess) {
+    vk::Result result{};
+    while ((result = instance.GetDevice().waitSemaphores(&wait_info, WAIT_TIMEOUT)) !=
+           vk::Result::eSuccess) {
+        if (result == vk::Result::eErrorDeviceLost) {
+            // The driver gave up on the GPU's work, so this wait can never end.
+            LogRecentShaders();
+            UNREACHABLE_MSG("The GPU stopped responding (device lost)");
+        }
     }
     Refresh();
 }
