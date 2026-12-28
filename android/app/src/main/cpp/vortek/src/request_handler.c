@@ -2723,7 +2723,10 @@ void vt_handle_vkGetSemaphoreCounterValue(VkContext* context) {
 
     uint64_t value = 0;
     VkResult result = vulkanWrapper.vkGetSemaphoreCounterValue(device, semaphore, &value);
-    vt_send(context->clientRing, result, &semaphore, sizeof(uint64_t));
+    // Winlator's version replied with the semaphore's handle instead of its value. Read as a
+    // counter that number is enormous, so shadPS4 took all GPU work as finished and reused
+    // memory and command buffers the GPU was still using.
+    vt_send(context->clientRing, result, &value, sizeof(uint64_t));
 }
 
 void vt_handle_vkWaitSemaphores(VkContext* context) {
