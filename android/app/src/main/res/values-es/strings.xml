@@ -155,4 +155,15 @@
     <string name="trophy_key_set">Añadida</string>
     <string name="trophy_key_not_set">Sin añadir</string>
     <string name="save">Guardar</string>
+    <string name="add_game">Añadir juego</string>
+    <string name="start">Iniciar</string>
+    <string name="all_games">Todos los juegos</string>
+    <string name="refresh">Actualizar</string>
+    <string name="last_played">Última vez: %1$s</string>
+    <string name="not_played">Aún sin jugar</string>
+    <string name="trophies_count">%1$d de %2$d trofeos</string>
+    <string name="version">Versión %1$s</string>
+    <string name="version_updated">Actualizado a %1$s</string>
+    <string name="menu_sounds">Sonidos del menú</string>
+    <string name="menu_sounds_desc">Sonidos suaves al moverte por los menús. Siguen el volumen del sistema del móvil</string>
 </resources>

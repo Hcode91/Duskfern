@@ -38,7 +38,10 @@ object UiInput {
         else -> null
     }
 
-    fun emit(key: NavKey): Boolean = _keys.tryEmit(key)
+    fun emit(key: NavKey): Boolean {
+        MenuSounds.play(key)
+        return _keys.tryEmit(key)
+    }
 }
 
 /** Collects controller navigation while this composable is in the composition. */

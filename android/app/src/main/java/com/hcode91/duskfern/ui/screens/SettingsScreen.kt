@@ -126,7 +126,7 @@ fun SettingsScreen(
     }
 
     val categories = remember(
-        optionsVersion, settings.libraryPaths, message, driverMessage, settings.showStats, showTrophyKey,
+        optionsVersion, settings.libraryPaths, message, driverMessage, settings.showStats, settings.menuSounds, showTrophyKey,
     ) {
         listOf(
             SettingsCategory(context.getString(R.string.category_graphics), Icons.Outlined.Image) {
@@ -214,6 +214,11 @@ fun SettingsScreen(
                         context.getString(R.string.show_stats), context.getString(R.string.show_stats_desc),
                         context.getString(if (settings.showStats) R.string.enabled else R.string.disabled),
                         onStep = { settings.updateShowStats(!settings.showStats) },
+                    ),
+                    SettingItem(
+                        context.getString(R.string.menu_sounds), context.getString(R.string.menu_sounds_desc),
+                        context.getString(if (settings.menuSounds) R.string.enabled else R.string.disabled),
+                        onStep = { settings.updateMenuSounds(!settings.menuSounds) },
                     ),
                     SettingItem(
                         context.getString(R.string.trophy_key), context.getString(R.string.trophy_key_desc),
@@ -364,7 +369,7 @@ fun SettingRowView(item: SettingItem, focused: Boolean, onFocus: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .background(if (focused) Dusk.SurfaceHigh else Dusk.Surface, shape)
-            .border(1.dp, if (focused) Dusk.Accent else Color.Transparent, shape)
+            .border(1.dp, if (focused) Dusk.Light else Color.Transparent, shape)
             .clickable {
                 onFocus()
                 item.onConfirm?.invoke() ?: item.onStep?.invoke(1)

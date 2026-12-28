@@ -4,55 +4,41 @@
 package com.hcode91.duskfern.ui.screens
 
 import android.net.Uri
-import android.os.Environment
 import android.provider.DocumentsContract
 import android.view.InputDevice
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,15 +48,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -86,26 +65,24 @@ import com.hcode91.duskfern.deviceConsoleLanguage
 import com.hcode91.duskfern.R
 import com.hcode91.duskfern.Settings
 import com.hcode91.duskfern.model.GameItem
+import com.hcode91.duskfern.ui.MenuSounds
 import com.hcode91.duskfern.ui.NavKey
 import com.hcode91.duskfern.ui.OnNavKey
+import com.hcode91.duskfern.ui.components.FernSky
 import com.hcode91.duskfern.ui.rememberImage
 import com.hcode91.duskfern.ui.theme.Dusk
 import androidx.compose.ui.res.stringResource
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
-private const val GridColumns = 6
+private const val GridColumns = 7
 
-/** Index of the Trophies tab, after Games and Library. */
-private const val TrophyTab = 2
+private enum class HomePage { Home, Library, Trophies }
 
 private fun hasGamepad(): Boolean = InputDevice.getDeviceIds().any { id ->
     val device = InputDevice.getDevice(id) ?: return@any false
     !device.isVirtual && (device.sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
 }
 
-/** Launcher home: a row of games, the whole library as a grid, or the trophies of games played. */
+/** The launcher: the home screen, the whole library, and the trophies of the games played. */
 @Composable
 fun HomeScreen(
     games: List<GameItem>,
@@ -120,32 +97,65 @@ fun HomeScreen(
     onSaveLog: () -> String?,
     overlayActive: Boolean = false,
 ) {
-    var tab by remember { mutableIntStateOf(0) }
-    var selected by remember { mutableIntStateOf(0) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var page by remember { mutableStateOf(HomePage.Home) }
     var showSettings by remember { mutableStateOf(false) }
     var optionsFor by remember { mutableStateOf<GameItem?>(null) }
-    // Trophies tab: read again whenever it opens and on coming back from a game.
-    var trophySelected by remember { mutableIntStateOf(0) }
-    var trophiesOpen by remember { mutableStateOf(false) }
-    var trophyRead by remember { mutableIntStateOf(0) }
-    val trophyContext = androidx.compose.ui.platform.LocalContext.current
+    val gamepad by produceState(initialValue = hasGamepad()) {
+        while (true) {
+            value = hasGamepad()
+            delay(2_000)
+        }
+    }
+
+    // What has been played, read again on coming back from a game.
+    var resumed by remember { mutableIntStateOf(0) }
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
-        trophyRead++
+        resumed++
         onPauseOrDispose { }
     }
-    val trophyGames by produceState<List<TrophyGame>?>(null, tab, trophyRead) {
-        if (tab != TrophyTab) return@produceState
+    val playedGames by produceState<List<TrophyGame>?>(null, resumed, settings.coreOptionsVersion) {
         val language = settings.coreOption(CoreOption.Language)
             .let { if (it == AUTO_LANGUAGE) deviceConsoleLanguage() else it }.toInt()
-        value = withContext(Dispatchers.IO) { Trophies(trophyContext.filesDir, TrophyNames.of(trophyContext)).games(language) }
+        value = withContext(Dispatchers.IO) { Trophies(context.filesDir, TrophyNames.of(context)).games(language) }
     }
-    val openTrophies = trophyGames?.getOrNull(trophySelected)?.takeIf { trophiesOpen }
-    val current = games.getOrNull(selected.coerceIn(0, (games.size - 1).coerceAtLeast(0)))
+    var trophySelected by remember { mutableIntStateOf(0) }
+    var trophiesOf by remember { mutableStateOf<String?>(null) }
+    val openTrophies = playedGames?.firstOrNull { it.titleId == trophiesOf }
+
+    // The home row starts with the games played last; the library is by name.
+    val recent = remember(games.toList(), playedGames) {
+        val lastPlayed = playedGames.orEmpty().associate { it.titleId to it.lastPlayed }
+        games.sortedByDescending { lastPlayed[it.titleId] ?: 0L }
+    }
+    // Followed by path, so the same game stays selected when the order changes.
+    var selectedPath by remember { mutableStateOf<String?>(null) }
+    val selected = recent.indexOfFirst { it.elfPath == selectedPath }.coerceAtLeast(0)
+    val current = recent.getOrNull(selected)
+    var focus by remember { mutableStateOf<HomeFocus>(HomeFocus.Games) }
+    // Keyboards and remotes move the focus too, without counting as a gamepad.
+    var keysUsed by remember { mutableStateOf(false) }
+    var librarySelected by remember { mutableIntStateOf(0) }
+
+    fun select(index: Int) {
+        recent.getOrNull(index)?.let { selectedPath = it.elfPath }
+    }
+
+    fun play(game: GameItem) {
+        selectedPath = game.elfPath
+        page = HomePage.Home
+        onGameSelected(game)
+    }
+
+    fun showTrophies(game: GameItem) {
+        // A game not started yet has no trophies to list; the tab says how they get there.
+        if (playedGames.orEmpty().any { it.titleId == game.titleId }) trophiesOf = game.titleId
+        else page = HomePage.Trophies
+    }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         uri?.let { onAddGameFile(it.toString()) }
     }
-    val context = androidx.compose.ui.platform.LocalContext.current
     var driverMessage by remember { mutableStateOf<String?>(null) }
     val driverScope = androidx.compose.runtime.rememberCoroutineScope()
     val driverPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -165,106 +175,125 @@ fun HomeScreen(
     }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         uri?.let(::treeUriToPath)?.let {
-            selected = 0
             onLibraryPicked(it)
         }
     }
 
+    fun open(shortcut: Shortcut) {
+        when (shortcut) {
+            Shortcut.Library -> page = HomePage.Library
+            Shortcut.Trophies -> page = HomePage.Trophies
+            Shortcut.Add -> filePicker.launch(arrayOf("*/*"))
+            Shortcut.Settings -> showSettings = true
+        }
+    }
+
     OnNavKey(enabled = !showSettings && optionsFor == null && openTrophies == null && !overlayActive) { key ->
-        if (tab == TrophyTab) {
-            val last = ((trophyGames?.size ?: 0) - 1).coerceAtLeast(0)
-            when (key) {
-                NavKey.TabLeft -> tab = 1
-                NavKey.Up -> trophySelected = (trophySelected - 1).coerceAtLeast(0)
-                NavKey.Down -> trophySelected = (trophySelected + 1).coerceAtMost(last)
-                NavKey.Confirm -> trophiesOpen = true
-                NavKey.Menu -> showSettings = true
-                NavKey.Back -> tab = 0
-                else -> Unit
-            }
+        keysUsed = true
+        if (key == NavKey.Menu) {
+            showSettings = true
             return@OnNavKey
         }
-        val count = games.size
-        when (key) {
-            NavKey.TabLeft -> tab = 0
-            NavKey.TabRight -> tab += 1
-            NavKey.Left -> if (count > 0) selected = (selected - 1).coerceAtLeast(0)
-            NavKey.Right -> if (count > 0) selected = (selected + 1).coerceAtMost(count - 1)
-            NavKey.Up -> if (tab == 1 && count > 0) selected = (selected - GridColumns).coerceAtLeast(0)
-            NavKey.Down -> if (tab == 1 && count > 0) selected = (selected + GridColumns).coerceAtMost(count - 1)
-            NavKey.Confirm -> current?.let(onGameSelected)
-            NavKey.Secondary -> optionsFor = current
-            NavKey.Menu -> showSettings = true
-            NavKey.Back -> if (tab == 1) tab = 0
+        when (page) {
+            HomePage.Home -> when (val at = focus) {
+                is HomeFocus.Top -> when (key) {
+                    NavKey.Left -> focus = HomeFocus.Top((at.index - 1).coerceAtLeast(0))
+                    NavKey.Right -> focus = HomeFocus.Top((at.index + 1).coerceAtMost(Shortcut.entries.size - 1))
+                    NavKey.Down, NavKey.Back -> focus = HomeFocus.Games
+                    NavKey.Confirm -> open(Shortcut.entries[at.index])
+                    else -> Unit
+                }
+                HomeFocus.Games -> when (key) {
+                    NavKey.Left -> select(selected - 1)
+                    NavKey.Right -> if (selected == recent.size - 1) page = HomePage.Library else select(selected + 1)
+                    NavKey.Up -> focus = HomeFocus.Top(0)
+                    NavKey.Down -> if (current != null) focus = HomeFocus.Action(0)
+                    NavKey.Confirm -> current?.let(::play)
+                    NavKey.Secondary -> optionsFor = current
+                    else -> Unit
+                }
+                is HomeFocus.Action -> when (key) {
+                    NavKey.Left -> focus = HomeFocus.Action(0)
+                    NavKey.Right -> focus = HomeFocus.Action(1)
+                    NavKey.Up, NavKey.Back -> focus = HomeFocus.Games
+                    NavKey.Confirm -> if (at.index == 0) optionsFor = current else current?.let(::showTrophies)
+                    NavKey.Secondary -> optionsFor = current
+                    else -> Unit
+                }
+            }
+            HomePage.Library -> {
+                val last = (games.size - 1).coerceAtLeast(0)
+                when (key) {
+                    NavKey.Left -> librarySelected = (librarySelected - 1).coerceAtLeast(0)
+                    NavKey.Right -> librarySelected = (librarySelected + 1).coerceAtMost(last)
+                    NavKey.Up -> librarySelected = (librarySelected - GridColumns).coerceAtLeast(0)
+                    NavKey.Down -> librarySelected = (librarySelected + GridColumns).coerceAtMost(last)
+                    NavKey.Confirm -> games.getOrNull(librarySelected)?.let(::play)
+                    NavKey.Secondary -> optionsFor = games.getOrNull(librarySelected)
+                    NavKey.Back -> page = HomePage.Home
+                    else -> Unit
+                }
+            }
+            HomePage.Trophies -> {
+                val last = (playedGames.orEmpty().size - 1).coerceAtLeast(0)
+                when (key) {
+                    NavKey.Up -> trophySelected = (trophySelected - 1).coerceAtLeast(0)
+                    NavKey.Down -> trophySelected = (trophySelected + 1).coerceAtMost(last)
+                    NavKey.Confirm -> trophiesOf = playedGames?.getOrNull(trophySelected)?.titleId
+                    NavKey.Back -> page = HomePage.Home
+                    else -> Unit
+                }
+            }
         }
     }
 
     Box(Modifier.fillMaxSize().background(Dusk.Background)) {
-        // Key art of the selected game, faded towards the left so text stays readable.
-        val art by rememberImage(current?.backgroundPath, 1280)
-        Crossfade(targetState = art, label = "background") { bitmap ->
-            if (bitmap != null) {
-                Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = 0.6f)
-            } else {
-                Image(
-                    painterResource(R.drawable.duskfern_bg), null, Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop, alpha = 0.35f,
-                )
-            }
-        }
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color(0xEE0B0A12), 0.65f to Color(0x220B0A12))))
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Dusk.Background)))
-
-        Column(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 18.dp)) {
-            TopBar(
-                tab = tab,
-                onTab = { tab = it },
-                onAdd = { filePicker.launch(arrayOf("*/*")) },
-                onRefresh = onRefresh,
-                onSettings = { showSettings = true },
-            )
-            Spacer(Modifier.height(18.dp))
-            when {
-                tab == TrophyTab -> TrophyGameList(
-                    trophyGames, trophySelected,
-                    onOpen = { trophySelected = it; trophiesOpen = true },
-                    modifier = Modifier.weight(1f),
-                )
-                games.isEmpty() -> {
-                    Spacer(Modifier.weight(1f))
+        val art by rememberImage(current?.backgroundPath.takeIf { page == HomePage.Home }, 1280)
+        FernSky(art, step = if (page == HomePage.Home) selected else -1)
+        when (page) {
+            HomePage.Home -> HomeView(
+                games = recent,
+                selected = selected,
+                played = playedGames?.firstOrNull { it.titleId == current?.titleId },
+                focus = focus.takeIf { gamepad || keysUsed },
+                gamepad = gamepad,
+                onSelect = { MenuSounds.play(MenuSounds.Sound.Move); select(it) },
+                onPlay = { MenuSounds.play(MenuSounds.Sound.Confirm); current?.let(::play) },
+                onOptions = { optionsFor = recent.getOrNull(recent.indexOfFirst { it.elfPath == selectedPath }.coerceAtLeast(0)) },
+                onTrophies = { current?.let(::showTrophies) },
+                onShortcut = { MenuSounds.play(MenuSounds.Sound.Confirm); open(it) },
+                empty = {
                     EmptyLibrary(libraryPath, onAddFolder = { folderPicker.launch(null) }, onBrowse = { filePicker.launch(arrayOf("*/*")) })
-                    Spacer(Modifier.weight(1f))
-                }
-                tab == 0 -> {
-                    GameRow(games, selected, onSelect = { i -> if (i == selected) onGameSelected(games[i]) else selected = i })
-                    Spacer(Modifier.weight(1f))
-                    current?.let {
-                        GameDetails(it, onPlay = { onGameSelected(it) }, onOptions = { optionsFor = it })
-                    }
-                }
-                else -> {
-                    GameGrid(
-                        games, selected,
-                        onSelect = { i -> if (i == selected) onGameSelected(games[i]) else selected = i },
-                        modifier = Modifier.weight(1f),
+                },
+            )
+            HomePage.Library -> Page(
+                stringResource(R.string.tab_library), onBack = { page = HomePage.Home },
+                hints = if (!gamepad) emptyList() else listOf(
+                    "Ⓐ" to stringResource(R.string.start), "Ⓨ" to stringResource(R.string.game_options), "Ⓑ" to stringResource(R.string.hint_back),
+                ),
+                action = { PillButton(stringResource(R.string.refresh), Icons.Filled.Refresh, primary = false, onClick = onRefresh) },
+            ) {
+                if (games.isEmpty()) {
+                    EmptyLibrary(libraryPath, onAddFolder = { folderPicker.launch(null) }, onBrowse = { filePicker.launch(arrayOf("*/*")) })
+                } else {
+                    LibraryGrid(
+                        games, librarySelected, GridColumns, showFocus = gamepad || keysUsed,
+                        onPlay = { play(games[it]) }, onOptions = { optionsFor = games[it] }, modifier = Modifier.weight(1f),
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            HintBar(
-                if (tab == TrophyTab) listOf(
-                    "Ⓐ" to stringResource(R.string.trophies_show),
-                    "Start" to stringResource(R.string.settings),
-                    "L1 / R1" to stringResource(R.string.tabs),
+            HomePage.Trophies -> Page(
+                stringResource(R.string.tab_trophies), onBack = { page = HomePage.Home },
+                hints = if (!gamepad) emptyList() else listOf(
+                    "Ⓐ" to stringResource(R.string.trophies_show), "Ⓑ" to stringResource(R.string.hint_back),
+                ),
+            ) {
+                TrophyGameList(
+                    playedGames, if (gamepad || keysUsed) trophySelected else -1,
+                    onOpen = { trophySelected = it; trophiesOf = playedGames?.getOrNull(it)?.titleId },
+                    modifier = Modifier.weight(1f),
                 )
-                else if (games.isEmpty()) listOf("Start" to stringResource(R.string.settings))
-                else listOf(
-                    "Ⓐ" to stringResource(R.string.play),
-                    "Ⓨ" to stringResource(R.string.game_options),
-                    "Start" to stringResource(R.string.settings),
-                    "L1 / R1" to stringResource(R.string.tabs),
-                )
-            )
+            }
         }
 
         optionsFor?.let { game ->
@@ -278,8 +307,8 @@ fun HomeScreen(
         }
 
         openTrophies?.let { game ->
-            val hasKey = remember(game) { Trophies(trophyContext.filesDir).hasKey }
-            TrophyListScreen(game, hasKey, onClose = { trophiesOpen = false })
+            val hasKey = remember(game) { Trophies(context.filesDir).hasKey }
+            TrophyListScreen(game, hasKey, onClose = { trophiesOf = null })
         }
 
         AnimatedVisibility(visible = showSettings, enter = fadeIn(), exit = fadeOut()) {
@@ -307,177 +336,22 @@ private fun treeUriToPath(uri: Uri): String? {
     return com.hcode91.duskfern.StoragePaths.documentIdToPath(docId)
 }
 
+/** A page over the home screen's sky, with a way back for touch. */
 @Composable
-private fun TopBar(tab: Int, onTab: (Int) -> Unit, onAdd: () -> Unit, onRefresh: () -> Unit, onSettings: () -> Unit) {
-    val time by produceState(initialValue = "") {
-        val format = SimpleDateFormat("HH:mm", Locale.getDefault())
-        while (true) {
-            value = format.format(Date())
-            delay(10_000)
+private fun Page(
+    title: String,
+    onBack: () -> Unit,
+    hints: List<Pair<String, String>>,
+    action: @Composable () -> Unit = {},
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    Column(Modifier.fillMaxSize().background(Color(0xB0171027)).padding(horizontal = 34.dp, vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).offset(x = (-14).dp)) { ScreenHeader(title, onBack) }
+            action()
         }
-    }
-    val gamepad by produceState(initialValue = hasGamepad()) {
-        while (true) {
-            value = hasGamepad()
-            delay(2_000)
-        }
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        // Brand first: screenshots and videos of the launcher should say what they show.
-        Image(painterResource(R.drawable.duskfern_logo), null, Modifier.size(36.dp))
-        Text(
-            buildAnnotatedString {
-                withStyle(SpanStyle(color = Dusk.TextPrimary)) { append("Dusk") }
-                withStyle(SpanStyle(color = Dusk.Accent)) { append("fern") }
-            },
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-            modifier = Modifier.padding(start = 8.dp, end = 30.dp),
-        )
-        listOf(stringResource(R.string.tab_games), stringResource(R.string.tab_library), stringResource(R.string.tab_trophies)).forEachIndexed { i, label ->
-            Text(
-                label,
-                style = MaterialTheme.typography.titleLarge,
-                color = if (i == tab) Dusk.TextPrimary else Dusk.TextMuted,
-                modifier = Modifier.clickable { onTab(i) }.padding(end = 26.dp),
-            )
-        }
-        Spacer(Modifier.weight(1f))
-        TopIcon(Icons.Filled.Add, onAdd)
-        TopIcon(Icons.Filled.Refresh, onRefresh)
-        TopIcon(Icons.Outlined.Settings, onSettings)
-        Icon(
-            Icons.Outlined.SportsEsports, null, Modifier.padding(horizontal = 10.dp).size(22.dp),
-            tint = if (gamepad) Dusk.TextPrimary else Dusk.TextMuted,
-        )
-        Text(time, style = MaterialTheme.typography.titleMedium, color = Dusk.TextSecondary, modifier = Modifier.padding(start = 6.dp))
-    }
-}
-
-@Composable
-private fun TopIcon(icon: ImageVector, onClick: () -> Unit) {
-    Box(
-        Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onClick).padding(10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, null, Modifier.size(22.dp), tint = Dusk.TextPrimary)
-    }
-}
-
-@Composable
-private fun GameRow(games: List<GameItem>, selected: Int, onSelect: (Int) -> Unit) {
-    val state = rememberLazyListState()
-    // The selection moves along the row up to the third slot; only then does the row scroll, so
-    // the games before and after the selected one stay in view.
-    LaunchedEffect(selected) {
-        if (games.isNotEmpty()) state.animateScrollToItem((selected - 2).coerceIn(0, games.size - 1))
-    }
-    Column {
-        LazyRow(
-            state = state,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.Top,
-            contentPadding = PaddingValues(end = 480.dp),
-            modifier = Modifier.fillMaxWidth().height(132.dp),
-        ) {
-            itemsIndexed(games, key = { _, g -> g.elfPath }) { index, game ->
-                val size by animateDpAsState(if (index == selected) 128.dp else 88.dp, label = "tileSize")
-                GameTile(game, index == selected, Modifier.size(size)) { onSelect(index) }
-            }
-        }
-        games.getOrNull(selected)?.let {
-            Text(it.titleName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-@Composable
-private fun GameGrid(games: List<GameItem>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier) {
-    val state = rememberLazyGridState()
-    LaunchedEffect(selected) { if (games.isNotEmpty()) state.animateScrollToItem(selected.coerceIn(0, games.size - 1)) }
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(GridColumns),
-        state = state,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = modifier,
-    ) {
-        itemsIndexed(games, key = { _, g -> g.elfPath }) { index, game ->
-            Column {
-                GameTile(game, index == selected, Modifier.fillMaxWidth().aspectRatio(1f)) { onSelect(index) }
-                Text(
-                    game.titleName,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (index == selected) Dusk.TextPrimary else Dusk.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun GameTile(game: GameItem, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val icon by rememberImage(game.iconPath, 256)
-    val shape = RoundedCornerShape(14.dp)
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(Dusk.SurfaceHigh)
-            .border(if (selected) 3.dp else 1.dp, if (selected) Color.White else Dusk.Outline, shape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        val bitmap = icon
-        if (bitmap != null) {
-            Image(bitmap, game.titleName, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        } else {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(8.dp)) {
-                Icon(Icons.Outlined.SportsEsports, null, Modifier.size(30.dp), tint = Dusk.TextSecondary)
-                Text(
-                    game.titleName, style = MaterialTheme.typography.labelSmall, color = Dusk.TextSecondary,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun GameDetails(game: GameItem, onPlay: () -> Unit, onOptions: () -> Unit) {
-    Column(Modifier.widthIn(max = 560.dp)) {
-        Text(game.titleName, style = MaterialTheme.typography.displaySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            listOfNotNull(
-                game.titleId,
-                game.version?.let { "v$it" },
-                stringResource(R.string.game_update_installed).takeIf { game.hasUpdate },
-            ).joinToString("  ·  "),
-            style = MaterialTheme.typography.bodyMedium,
-            color = Dusk.TextSecondary,
-        )
-        Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.White)
-                    .clickable(onClick = onPlay)
-                    .padding(horizontal = 30.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Filled.PlayArrow, null, Modifier.size(20.dp), tint = Color.Black)
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.play), style = MaterialTheme.typography.titleMedium, color = Color.Black)
-            }
-            Box(
-                Modifier.clip(RoundedCornerShape(50)).background(Color(0x33FFFFFF)).clickable(onClick = onOptions).padding(11.dp),
-            ) {
-                Icon(Icons.Filled.MoreHoriz, stringResource(R.string.game_options), Modifier.size(20.dp), tint = Dusk.TextPrimary)
-            }
-        }
+        content()
+        if (hints.isNotEmpty()) HintBar(hints, Modifier.padding(top = 10.dp))
     }
 }
 
@@ -659,25 +533,26 @@ private fun PillButton(label: String, icon: ImageVector?, primary: Boolean, onCl
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(if (primary) Color.White else Color(0x33FFFFFF))
+            .background(if (primary) Dusk.Light else Color(0x33FFFFFF))
             .clickable(onClick = onClick)
             .padding(horizontal = 22.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        icon?.let { Icon(it, null, Modifier.size(18.dp), tint = if (primary) Color.Black else Dusk.TextPrimary) }
+        icon?.let { Icon(it, null, Modifier.size(18.dp), tint = if (primary) Dusk.OnLight else Dusk.TextPrimary) }
         if (icon != null) Spacer(Modifier.width(6.dp))
-        Text(label, style = MaterialTheme.typography.titleMedium, color = if (primary) Color.Black else Dusk.TextPrimary)
+        Text(label, style = MaterialTheme.typography.titleMedium, color = if (primary) Dusk.OnLight else Dusk.TextPrimary)
     }
 }
 
 @Composable
 fun HintBar(hints: List<Pair<String, String>>, modifier: Modifier = Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+    // The circled letters come from a taller font, so the texts line up at the bottom.
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.Bottom) {
         hints.forEach { (button, action) ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(button, style = MaterialTheme.typography.labelLarge, color = Dusk.TextPrimary)
+            Row {
+                Text(button, Modifier.alignByBaseline(), style = MaterialTheme.typography.labelLarge, color = Dusk.TextPrimary)
                 Spacer(Modifier.width(6.dp))
-                Text(action, style = MaterialTheme.typography.labelLarge, color = Dusk.TextSecondary)
+                Text(action, Modifier.alignByBaseline(), style = MaterialTheme.typography.labelLarge, color = Dusk.TextPrimary.copy(alpha = 0.85f))
             }
         }
     }

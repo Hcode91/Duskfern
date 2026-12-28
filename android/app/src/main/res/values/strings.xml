@@ -187,4 +187,15 @@
     <string name="trophy_key_set">Added</string>
     <string name="trophy_key_not_set">Not added</string>
     <string name="save">Save</string>
+    <string name="add_game">Add a game</string>
+    <string name="start">Start</string>
+    <string name="all_games">All games</string>
+    <string name="refresh">Refresh</string>
+    <string name="last_played">Last played: %1$s</string>
+    <string name="not_played">Not played yet</string>
+    <string name="trophies_count">%1$d of %2$d trophies</string>
+    <string name="version">Version %1$s</string>
+    <string name="version_updated">Updated to %1$s</string>
+    <string name="menu_sounds">Menu sounds</string>
+    <string name="menu_sounds_desc">Soft sounds while you move through the menus. They follow your phone\'s system volume</string>
 </resources>

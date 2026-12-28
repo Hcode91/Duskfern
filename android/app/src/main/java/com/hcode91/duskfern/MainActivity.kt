@@ -73,6 +73,7 @@ class MainActivity : PadActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = Settings(this)
+        com.hcode91.duskfern.ui.MenuSounds.enabled = settings.menuSounds
         // Games are read by path, which needs all-files access; a fresh install asks for it.
         if (!Environment.isExternalStorageManager()) {
             runCatching {

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -105,7 +106,7 @@ fun TrophyGameList(games: List<TrophyGame>?, selected: Int, onOpen: (Int) -> Uni
                     .fillMaxWidth()
                     .clip(shape)
                     .background(if (i == selected) Dusk.SurfaceHigh else Dusk.Surface)
-                    .border(1.dp, if (i == selected) Dusk.Accent else Dusk.Outline, shape)
+                    .border(1.dp, if (i == selected) Dusk.Light else Dusk.Outline, shape)
                     .clickable { onOpen(i) }
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -140,6 +141,8 @@ private fun Progress(game: TrophyGame) {
         modifier = Modifier.fillMaxWidth(),
         color = Dusk.Accent,
         trackColor = Dusk.Outline,
+        gapSize = 0.dp,
+        drawStopIndicator = {},
     )
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
@@ -182,10 +185,10 @@ fun TrophyListScreen(game: TrophyGame, hasKey: Boolean, onClose: () -> Unit) {
     }
     Column(
         Modifier.fillMaxSize().background(Dusk.Background).clickable(enabled = false) {}
-            .padding(horizontal = 28.dp, vertical = 14.dp),
+            .padding(horizontal = 34.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        ScreenHeader(game.title, onBack = onClose)
+        Box(Modifier.offset(x = (-14).dp)) { ScreenHeader(game.title, onBack = onClose) }
         if (game.total > 0) Progress(game)
         if (game.sets.any { it.unnamed }) {
             Text(
@@ -218,7 +221,7 @@ private fun TrophyRow(trophy: Trophy, focused: Boolean, onClick: () -> Unit) {
             .fillMaxWidth()
             .clip(shape)
             .background(if (earnedAt != null) Dusk.SurfaceHigh else Dusk.Surface)
-            .border(1.dp, if (focused) Dusk.Accent else Color.Transparent, shape)
+            .border(1.dp, if (focused) Dusk.Light else Color.Transparent, shape)
             .clickable(onClick = onClick)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -316,7 +319,7 @@ fun TrophyKeyDialog(onClose: () -> Unit) {
 fun TrophyPopup(trophy: Trophy, modifier: Modifier = Modifier) {
     Row(
         modifier
-            .widthIn(min = 240.dp, max = 380.dp)
+            .widthIn(max = 380.dp)
             .background(Color(0xF0111018), RoundedCornerShape(14.dp))
             .border(1.dp, trophy.grade.color().copy(alpha = 0.6f), RoundedCornerShape(14.dp))
             .padding(10.dp),

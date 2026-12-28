@@ -249,6 +249,16 @@ class Settings(context: Context) {
         prefs.edit().putBoolean("show_stats", value).apply()
     }
 
+    /** Soft sounds while moving through the launcher. */
+    var menuSounds by mutableStateOf(prefs.getBoolean("menu_sounds", true))
+        private set
+
+    fun updateMenuSounds(value: Boolean) {
+        menuSounds = value
+        prefs.edit().putBoolean("menu_sounds", value).apply()
+        com.hcode91.duskfern.ui.MenuSounds.enabled = value
+    }
+
     /** Global GPU driver id ("" = system driver). */
     fun gpuDriver(): String = prefs.getString("gpu_driver", "").orEmpty()
 

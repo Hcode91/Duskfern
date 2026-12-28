@@ -69,3 +69,4 @@ The app is GPL-2.0-only (see `LICENSE`). Components keep their own licences:
 | X11 server | [Bachata X server](https://github.com/JICA98/bachata-xserver), from Winlator | LGPL-2.1 |
 | Vulkan bridge | [Vortek](https://github.com/JICA98/vortek), from Winlator | LGPL-2.1 |
 | Custom GPU drivers | [libadrenotools](https://github.com/bylaws/libadrenotools) | BSD-2-Clause |
+| Menu font | [Alegreya Sans](https://github.com/huertatipografica/Alegreya-Sans) by Juan Pablo del Peral ([licence](docs/licenses/AlegreyaSans-OFL.txt)) | OFL-1.1 |
