@@ -80,7 +80,8 @@ static bool ValidateGuestMemory(void* context, std::uintptr_t address, std::size
         if (mapped_end <= cursor || (protection & required) != required) {
             return false;
         }
-        validation_cache.Store(memory, range_generation, mapped_begin, mapped_end, protection);
+        validation_cache.Store(memory, range_generation, mapped_begin, mapped_end, protection,
+                               cursor);
         cursor = std::min(end, mapped_end);
     }
     return true;

@@ -64,7 +64,7 @@ HleGuestBridge::HleGuestBridge(HleCallRegistry& registry_, RangeValidator valida
       executable_query{executable_query_}, executable_query_context{executable_query_context_} {}
 
 Fex::EngineResult<bool> HleGuestBridge::Invoke(HleCallFrame& frame) {
-    const auto adapter = registry.Find(frame.operation);
+    const auto* const adapter = registry.FindForCall(frame.operation);
     if (adapter == nullptr) {
         const HleCallFailure failure{ENOSYS, "unregistered HLE operation"};
         Report(failure);
@@ -128,11 +128,13 @@ bool HleGuestBridge::ValidateRange(void* context, std::uintptr_t address, std::s
         return false;
     }
     const auto* bridge = static_cast<const HleGuestBridge*>(context);
-    if (bridge->ValidatePublishedHostRange(address, size, writable)) {
+    // Nearly every pointer is guest memory, which has a per-thread cache. The published host
+    // ranges are behind a lock all guest threads share, so only look there when that fails.
+    if (bridge->validator != nullptr &&
+        bridge->validator(bridge->validator_context, address, size, writable)) {
         return true;
     }
-    return bridge->validator != nullptr &&
-           bridge->validator(bridge->validator_context, address, size, writable);
+    return bridge->ValidatePublishedHostRange(address, size, writable);
 }
 
 bool HleGuestBridge::PublishHostRange(void* context, std::uintptr_t address, std::size_t size,

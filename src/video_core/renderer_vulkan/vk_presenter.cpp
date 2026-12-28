@@ -912,9 +912,8 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame) {
         VideoCore::RequestScreenshot(VideoCore::ScreenshotRequest::GameOnly);
         VideoCore::RequestScreenshot(VideoCore::ScreenshotRequest::WithOverlays);
     }
-    // Log first 64, then every 16th, always around suspected 32-present boundary.
-    const bool trace = trace_id < 64 || (trace_id % 16u) == 0u ||
-                       (trace_id >= 28 && trace_id <= 40);
+    // Log the first 64.
+    const bool trace = trace_id < 64;
     // Free the frame for reuse
     const auto free_frame = [&] {
         if (!is_reusing_frame) {
@@ -1220,7 +1219,7 @@ Frame* Presenter::GetRenderFrame() {
 
     static std::atomic_uint32_t get_frame_traces{};
     const u32 get_id = get_frame_traces.fetch_add(1, std::memory_order_relaxed);
-    if (get_id < 64 || (get_id % 16u) == 0u || (get_id >= 28 && get_id <= 40)) {
+    if (get_id < 64) {
         LOG_INFO(Render_Vulkan,
                  "GET_RENDER_FRAME_WAIT frameGetId={} slot={} poolSize={} freeRemaining={} "
                  "readyTick={} (before waitForFences)",
@@ -1240,7 +1239,7 @@ Frame* Presenter::GetRenderFrame() {
         if (result == vk::Result::eTimeout) {
             if (nonblock) {
                 static std::atomic<u32> defer_count{};
-                if (defer_count.fetch_add(1, std::memory_order_relaxed) % 100 == 0) {
+                if (defer_count.fetch_add(1, std::memory_order_relaxed) % 100000 == 0) {
                     LOG_WARNING(Render_Vulkan,
                                 "GetRenderFrame: present fence busy on GpuComm; deferring flip");
                 }

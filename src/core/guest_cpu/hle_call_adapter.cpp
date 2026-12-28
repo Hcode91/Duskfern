@@ -19,6 +19,9 @@ std::shared_ptr<HleCallAdapter> HleCallRegistry::Register(std::shared_ptr<HleCal
     }
     adapter->AssignOperation(next_operation++, name);
     adapters.emplace_back(adapter);
+    if (adapters.size() <= DirectOperations) {
+        direct[adapters.size() - 1].store(adapter.get(), std::memory_order_release);
+    }
     return adapter;
 }
 

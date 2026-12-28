@@ -5,6 +5,7 @@
 #include "guest_cpu.h"
 
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -77,11 +78,24 @@ public:
     std::shared_ptr<HleCallAdapter> Register(std::shared_ptr<HleCallAdapter> adapter,
                                              std::string_view name);
     [[nodiscard]] std::shared_ptr<HleCallAdapter> Find(u64 operation) const;
+    // Every call out of guest code looks its adapter up here, from all guest threads at once, so
+    // this takes no lock and touches no reference count. Adapters are only ever added, and live
+    // as long as the registry.
+    [[nodiscard]] const HleCallAdapter* FindForCall(u64 operation) const noexcept {
+        if (operation - 1 < DirectOperations) {
+            return direct[operation - 1].load(std::memory_order_acquire);
+        }
+        return Find(operation).get();
+    }
 
 private:
+    static constexpr std::size_t DirectOperations = 32768;
+
     mutable std::shared_mutex registry_mutex;
     u64 next_operation{1};
     std::vector<std::shared_ptr<HleCallAdapter>> adapters;
+    std::unique_ptr<std::atomic<const HleCallAdapter*>[]> direct{
+        std::make_unique<std::atomic<const HleCallAdapter*>[]>(DirectOperations)};
 };
 
 struct HleVeneerFailure final {

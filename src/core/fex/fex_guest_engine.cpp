@@ -689,7 +689,8 @@ public:
 
 // Diagnostics: every 10 s, a thread that made many HLE calls logs its busiest ones, so a guest
 // thread spinning on one call (a retry loop, a busy wait) shows up in the log with the
-// operation numbers of its calls (BACHATA_FEX_VENEER lines map them to names).
+// operation numbers of its calls (BACHATA_FEX_VENEER lines map them to names). Off unless
+// POCKETOBERON_HLE_RATE is set: games make several hundred thousand of these calls a second.
 static void CountHleCall(uint64_t operation, uint64_t guest_rsp) {
   thread_local std::unordered_map<uint64_t, uint64_t> counts;
   thread_local uint64_t total = 0;
@@ -993,7 +994,10 @@ static void CountHleCall(uint64_t operation, uint64_t guest_rsp) {
 
     GuestCpu::HleCallFrame hleFrame{};
     hleFrame.operation = frame->State.gregs[FEXCore::X86State::REG_RAX];
-    CountHleCall(hleFrame.operation, frame->State.gregs[FEXCore::X86State::REG_RSP]);
+    static const bool count_calls = std::getenv("POCKETOBERON_HLE_RATE") != nullptr;
+    if (count_calls) [[unlikely]] {
+      CountHleCall(hleFrame.operation, frame->State.gregs[FEXCore::X86State::REG_RSP]);
+    }
     std::copy(std::begin(frame->State.gregs), std::end(frame->State.gregs), hleFrame.gpr.begin());
     hleFrame.gpr[FEXCore::X86State::REG_RCX] = frame->State.gregs[FEXCore::X86State::REG_R10];
     hleFrame.rsp = frame->State.gregs[FEXCore::X86State::REG_RSP];
