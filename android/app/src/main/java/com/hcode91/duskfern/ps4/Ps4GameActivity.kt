@@ -10,6 +10,11 @@ import android.os.Bundle
 import android.os.Process
 import android.view.InputDevice
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,6 +62,8 @@ import com.hcode91.duskfern.PadSink
 import com.hcode91.duskfern.R
 import com.hcode91.duskfern.Settings
 import com.hcode91.duskfern.TouchControlsMode
+import com.hcode91.duskfern.Trophies
+import com.hcode91.duskfern.Trophy
 import com.hcode91.duskfern.deviceConsoleLanguage
 import com.hcode91.duskfern.ui.components.TouchpadOverlay
 import com.hcode91.duskfern.ui.components.VpadEditBar
@@ -63,6 +71,7 @@ import com.hcode91.duskfern.ui.components.VpadEditor
 import com.hcode91.duskfern.ui.components.VpadElement
 import com.hcode91.duskfern.ui.components.VpadLayout
 import com.hcode91.duskfern.ui.components.VirtualGamepad
+import com.hcode91.duskfern.ui.screens.TrophyPopup
 import com.hcode91.duskfern.ui.theme.DuskfernTheme
 import java.io.File
 import java.text.SimpleDateFormat
@@ -107,6 +116,8 @@ class Ps4GameActivity : PadActivity() {
     private var phase by mutableStateOf<Phase>(Phase.Unpacking(0))
     private var showMenu by mutableStateOf(false)
     private var lastError: String? = null
+    /** Trophies earned and not shown yet. */
+    private val earnedTrophies = mutableStateListOf<Trophy>()
     private lateinit var logFile: File
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -127,6 +138,16 @@ class Ps4GameActivity : PadActivity() {
         val driverLibrary = driver?.let { File(it.dir, it.library).path }
 
         val translate = intent.getBooleanExtra(EXTRA_AOT_GENERATE, false)
+        val trophies = Trophies(filesDir)
+        if (!translate) {
+            val gameDir = File(elf).absoluteFile.parentFile
+            if (gameDir != null) lifecycleScope.launch(Dispatchers.IO) {
+                runCatching { trophies.recordStart(titleId, titleName, gameDir) }
+                    .onFailure { android.util.Log.w("Duskfern-PS4", "could not remember the game", it) }
+            }
+        }
+        val language = settings.effectiveOption(titleId, CoreOption.Language)
+            .let { if (it == AUTO_LANGUAGE) deviceConsoleLanguage() else it }.toInt()
         // If Android kills this process (low memory), the launcher finds this marker and says why.
         GameSession.begin(this, "$titleName ($titleId)")
         val newSession = Ps4Session(
@@ -135,8 +156,7 @@ class Ps4GameActivity : PadActivity() {
             aotGenerate = translate,
             memoryLimitMb = settings.ps4MemoryLimit(titleId),
             textureQuality = settings.ps4TextureQuality(titleId),
-            consoleLanguage = settings.effectiveOption(titleId, CoreOption.Language)
-                .let { if (it == AUTO_LANGUAGE) deviceConsoleLanguage() else it }.toInt(),
+            consoleLanguage = language,
         )
         session = newSession
         // The renderer has to be set before the view is attached (its surface callbacks need it).
@@ -160,6 +180,12 @@ class Ps4GameActivity : PadActivity() {
 
             override fun onAotProgress(done: Int, total: Int) {
                 runOnUiThread { if (phase !is Phase.Failed) phase = Phase.Translating(done, total) }
+            }
+
+            override fun onTrophies(npId: String, ids: List<Int>) {
+                val set = trophies.load(npId, language) ?: return
+                val earned = ids.mapNotNull { id -> set.trophies.firstOrNull { it.id == id } }
+                runOnUiThread { earnedTrophies += earned }
             }
 
             override fun onExited(exitCode: Int) {
@@ -380,6 +406,8 @@ class Ps4GameActivity : PadActivity() {
                 TouchpadOverlay(Modifier.fillMaxSize(), alpha = settings.controlsOpacity)
             }
 
+            TrophyMessages(Modifier.align(Alignment.TopEnd).padding(16.dp))
+
             if (settings.showStats && playing) StatsLine(Modifier.align(Alignment.TopStart).padding(8.dp))
 
             if (showMenu && phase !is Phase.Failed && phase != Phase.Translated) {
@@ -412,6 +440,28 @@ class Ps4GameActivity : PadActivity() {
                 }
             }
         }
+    }
+
+    /** Shows earned trophies one after the other, each for a few seconds. */
+    @Composable
+    private fun TrophyMessages(modifier: Modifier) {
+        var shown by remember { mutableStateOf<Trophy?>(null) }
+        var visible by remember { mutableStateOf(false) }
+        val next = earnedTrophies.firstOrNull()
+        LaunchedEffect(next) {
+            shown = next ?: return@LaunchedEffect
+            visible = true
+            launch(Dispatchers.IO) { runCatching { TrophyChime.play() } }
+            delay(5000)
+            visible = false
+            delay(400)
+            earnedTrophies.removeAt(0)
+        }
+        AnimatedVisibility(
+            visible, modifier,
+            enter = fadeIn() + slideInHorizontally { it },
+            exit = fadeOut() + slideOutHorizontally { it },
+        ) { shown?.let { TrophyPopup(it) } }
     }
 
     /** Frame rate and memory, once a second. */

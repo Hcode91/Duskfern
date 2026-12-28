@@ -167,4 +167,24 @@
     <string name="stats_line">%1$.0f FPS · game %2$d MB + %3$d MB swapped · free %4$d MB</string>
     <string name="source_code">Source code</string>
     <string name="source_link" translatable="false">https://github.com/Hcode91/Duskfern</string>
+    <string name="tab_trophies">Trophies</string>
+    <string name="trophies_show">Show trophies</string>
+    <string name="trophies_empty">No trophies yet</string>
+    <string name="trophies_empty_desc">Games show up here on their own once you start them.</string>
+    <string name="trophies_none">No trophies found for this game</string>
+    <string name="trophies_earned">%1$d of %2$d earned</string>
+    <string name="trophies_pictures_only">Names, descriptions and grades are encrypted in the game. They show once you add your trophy key in Settings, System. Trophies are tracked either way.</string>
+    <string name="trophies_key_pending">Start the game once to read the names with your trophy key. If they still don\'t show, the key is wrong.</string>
+    <string name="trophy_number">Trophy %1$d</string>
+    <string name="trophy_hidden">Hidden trophy</string>
+    <string name="trophy_locked">Locked</string>
+    <string name="trophy_earned_on">Earned %1$s</string>
+    <string name="trophy_earned_title">Trophy earned</string>
+    <string name="trophy_key">Trophy key</string>
+    <string name="trophy_key_desc">Optional. Shows the real trophy names, descriptions and grades</string>
+    <string name="trophy_key_help">Enter the trophy key from your own PS4: 32 characters, 0–9 and A–F. Leave it empty to remove it.</string>
+    <string name="trophy_key_invalid">That isn\'t a trophy key: it needs 32 characters, 0–9 and A–F</string>
+    <string name="trophy_key_set">Added</string>
+    <string name="trophy_key_not_set">Not added</string>
+    <string name="save">Save</string>
 </resources>

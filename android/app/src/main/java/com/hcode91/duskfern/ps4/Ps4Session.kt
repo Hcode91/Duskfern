@@ -8,6 +8,7 @@ import android.net.LocalServerSocket
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.util.Log
+import com.hcode91.duskfern.Trophies
 import org.bachatas4.xserver.alsaserver.ALSAClient
 import org.bachatas4.xserver.alsaserver.ALSAClientConnectionHandler
 import org.bachatas4.xserver.alsaserver.ALSARequestHandler
@@ -65,6 +66,9 @@ class Ps4Session(
         fun onFramePresented() {}
         fun onExited(exitCode: Int) {}
         fun onAotProgress(done: Int, total: Int) {}
+
+        /** Trophies of set [npId] were just earned. */
+        fun onTrophies(npId: String, ids: List<Int>) {}
     }
 
     val xServer = XServer(ScreenInfo(screenWidth, screenHeight))
@@ -235,7 +239,8 @@ class Ps4Session(
                     val n = input.read(buffer)
                     if (n < 0) break
                     synchronized(outLock) { out.write(buffer, 0, n) }
-                    if (aotGenerate) reportAotProgress(String(buffer, 0, n, Charsets.ISO_8859_1))
+                    val text = String(buffer, 0, n, Charsets.ISO_8859_1)
+                    if (aotGenerate) reportAotProgress(text) else reportTrophies(text)
                 }
             }
             synchronized(outLock) { runCatching { out.close() } }
@@ -312,6 +317,19 @@ class Ps4Session(
     private fun reportAotProgress(text: String) {
         val match = aotProgress.findAll(text).lastOrNull() ?: return
         listener?.onAotProgress(match.groupValues[1].toInt(), match.groupValues[2].toInt())
+    }
+
+    /** The core's last output line so far, as a read can end in the middle of one. */
+    private var unfinishedLine = ""
+
+    private fun reportTrophies(text: String) {
+        val lines = (unfinishedLine + text).split('\n')
+        unfinishedLine = lines.last().takeLast(4096)
+        for (line in lines.dropLast(1)) {
+            if ("DUSKFERN_TROPHY" !in line) continue
+            val (npId, ids) = Trophies.parseEvent(line) ?: continue
+            listener?.onTrophies(npId, ids)
+        }
     }
 
     private var corePids: List<String> = emptyList()
@@ -467,6 +485,8 @@ class Ps4Session(
                 if (memoryLimitMb > 0) memoryLimitMb - PS4_TOTAL_MEMORY_MB else 0,
             )
             section("General").put("console_language", consoleLanguage)
+            // The app shows its own message when a trophy is earned.
+            section("General").put("trophy_popup_disabled", true)
             section("Log").put("sync", false)
             section("Vulkan").apply {
                 put("pipeline_cache_enabled", true)

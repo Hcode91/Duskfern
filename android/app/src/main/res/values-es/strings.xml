@@ -135,4 +135,24 @@
     <string name="show_stats_desc">Imágenes por segundo, memoria que usa el juego y memoria libre del móvil, en una esquina mientras juegas</string>
     <string name="stats_line">%1$.0f FPS · juego %2$d MB + %3$d MB en swap · libre %4$d MB</string>
     <string name="source_code">Código fuente</string>
+    <string name="tab_trophies">Trofeos</string>
+    <string name="trophies_show">Ver trofeos</string>
+    <string name="trophies_empty">Aún no hay trofeos</string>
+    <string name="trophies_empty_desc">Los juegos aparecen aquí solos cuando los inicias.</string>
+    <string name="trophies_none">No se han encontrado trofeos en este juego</string>
+    <string name="trophies_earned">%1$d de %2$d conseguidos</string>
+    <string name="trophies_pictures_only">Los nombres, las descripciones y las categorías están cifrados en el juego. Se muestran al añadir tu clave de trofeos en Ajustes, Sistema. Los trofeos se registran igualmente.</string>
+    <string name="trophies_key_pending">Inicia el juego una vez para leer los nombres con tu clave de trofeos. Si siguen sin aparecer, la clave no es correcta.</string>
+    <string name="trophy_number">Trofeo %1$d</string>
+    <string name="trophy_hidden">Trofeo oculto</string>
+    <string name="trophy_locked">Bloqueado</string>
+    <string name="trophy_earned_on">Conseguido: %1$s</string>
+    <string name="trophy_earned_title">Trofeo conseguido</string>
+    <string name="trophy_key">Clave de trofeos</string>
+    <string name="trophy_key_desc">Opcional. Muestra los nombres, las descripciones y las categorías reales de los trofeos</string>
+    <string name="trophy_key_help">Escribe la clave de trofeos de tu propia PS4: 32 caracteres, 0–9 y A–F. Déjala vacía para quitarla.</string>
+    <string name="trophy_key_invalid">No es una clave de trofeos: debe tener 32 caracteres, 0–9 y A–F</string>
+    <string name="trophy_key_set">Añadida</string>
+    <string name="trophy_key_not_set">Sin añadir</string>
+    <string name="save">Guardar</string>
 </resources>

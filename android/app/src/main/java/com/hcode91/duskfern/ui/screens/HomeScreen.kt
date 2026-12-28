@@ -77,7 +77,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.hcode91.duskfern.AUTO_LANGUAGE
 import com.hcode91.duskfern.CoreOption
+import com.hcode91.duskfern.Trophies
+import com.hcode91.duskfern.TrophyGame
+import com.hcode91.duskfern.deviceConsoleLanguage
 import com.hcode91.duskfern.R
 import com.hcode91.duskfern.Settings
 import com.hcode91.duskfern.model.GameItem
@@ -92,12 +96,15 @@ import java.util.Locale
 
 private const val GridColumns = 6
 
+/** Index of the Trophies tab, after Games and Library. */
+private const val TrophyTab = 2
+
 private fun hasGamepad(): Boolean = InputDevice.getDeviceIds().any { id ->
     val device = InputDevice.getDevice(id) ?: return@any false
     !device.isVirtual && (device.sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
 }
 
-/** Launcher home: a row of games ("Juegos") or the whole library as a grid ("Biblioteca"). */
+/** Launcher home: a row of games, the whole library as a grid, or the trophies of games played. */
 @Composable
 fun HomeScreen(
     games: List<GameItem>,
@@ -116,6 +123,22 @@ fun HomeScreen(
     var selected by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
     var optionsFor by remember { mutableStateOf<GameItem?>(null) }
+    // Trophies tab: read again whenever it opens and on coming back from a game.
+    var trophySelected by remember { mutableIntStateOf(0) }
+    var trophiesOpen by remember { mutableStateOf(false) }
+    var trophyRead by remember { mutableIntStateOf(0) }
+    val trophyFiles = androidx.compose.ui.platform.LocalContext.current.filesDir
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        trophyRead++
+        onPauseOrDispose { }
+    }
+    val trophyGames by produceState<List<TrophyGame>?>(null, tab, trophyRead) {
+        if (tab != TrophyTab) return@produceState
+        val language = settings.coreOption(CoreOption.Language)
+            .let { if (it == AUTO_LANGUAGE) deviceConsoleLanguage() else it }.toInt()
+        value = withContext(Dispatchers.IO) { Trophies(trophyFiles).games(language) }
+    }
+    val openTrophies = trophyGames?.getOrNull(trophySelected)?.takeIf { trophiesOpen }
     val current = games.getOrNull(selected.coerceIn(0, (games.size - 1).coerceAtLeast(0)))
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -146,11 +169,24 @@ fun HomeScreen(
         }
     }
 
-    OnNavKey(enabled = !showSettings && optionsFor == null && !overlayActive) { key ->
+    OnNavKey(enabled = !showSettings && optionsFor == null && openTrophies == null && !overlayActive) { key ->
+        if (tab == TrophyTab) {
+            val last = ((trophyGames?.size ?: 0) - 1).coerceAtLeast(0)
+            when (key) {
+                NavKey.TabLeft -> tab = 1
+                NavKey.Up -> trophySelected = (trophySelected - 1).coerceAtLeast(0)
+                NavKey.Down -> trophySelected = (trophySelected + 1).coerceAtMost(last)
+                NavKey.Confirm -> trophiesOpen = true
+                NavKey.Menu -> showSettings = true
+                NavKey.Back -> tab = 0
+                else -> Unit
+            }
+            return@OnNavKey
+        }
         val count = games.size
         when (key) {
             NavKey.TabLeft -> tab = 0
-            NavKey.TabRight -> tab = 1
+            NavKey.TabRight -> tab += 1
             NavKey.Left -> if (count > 0) selected = (selected - 1).coerceAtLeast(0)
             NavKey.Right -> if (count > 0) selected = (selected + 1).coerceAtMost(count - 1)
             NavKey.Up -> if (tab == 1 && count > 0) selected = (selected - GridColumns).coerceAtLeast(0)
@@ -188,6 +224,11 @@ fun HomeScreen(
             )
             Spacer(Modifier.height(18.dp))
             when {
+                tab == TrophyTab -> TrophyGameList(
+                    trophyGames, trophySelected,
+                    onOpen = { trophySelected = it; trophiesOpen = true },
+                    modifier = Modifier.weight(1f),
+                )
                 games.isEmpty() -> {
                     Spacer(Modifier.weight(1f))
                     EmptyLibrary(libraryPath, onAddFolder = { folderPicker.launch(null) }, onBrowse = { filePicker.launch(arrayOf("*/*")) })
@@ -210,7 +251,12 @@ fun HomeScreen(
             }
             Spacer(Modifier.height(12.dp))
             HintBar(
-                if (games.isEmpty()) listOf("Start" to stringResource(R.string.settings))
+                if (tab == TrophyTab) listOf(
+                    "Ⓐ" to stringResource(R.string.trophies_show),
+                    "Start" to stringResource(R.string.settings),
+                    "L1 / R1" to stringResource(R.string.tabs),
+                )
+                else if (games.isEmpty()) listOf("Start" to stringResource(R.string.settings))
                 else listOf(
                     "Ⓐ" to stringResource(R.string.play),
                     "Ⓨ" to stringResource(R.string.game_options),
@@ -228,6 +274,11 @@ fun HomeScreen(
                 onClearShaderCache = { onClearShaderCache(game.titleId) },
                 onClose = { optionsFor = null },
             )
+        }
+
+        openTrophies?.let { game ->
+            val hasKey = remember(game) { Trophies(trophyFiles).hasKey }
+            TrophyListScreen(game, hasKey, onClose = { trophiesOpen = false })
         }
 
         AnimatedVisibility(visible = showSettings, enter = fadeIn(), exit = fadeOut()) {
@@ -281,7 +332,7 @@ private fun TopBar(tab: Int, onTab: (Int) -> Unit, onAdd: () -> Unit, onRefresh:
             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
             modifier = Modifier.padding(start = 8.dp, end = 30.dp),
         )
-        listOf(stringResource(R.string.tab_games), stringResource(R.string.tab_library)).forEachIndexed { i, label ->
+        listOf(stringResource(R.string.tab_games), stringResource(R.string.tab_library), stringResource(R.string.tab_trophies)).forEachIndexed { i, label ->
             Text(
                 label,
                 style = MaterialTheme.typography.titleLarge,

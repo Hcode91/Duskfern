@@ -112,6 +112,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     var message by remember { mutableStateOf<String?>(null) }
     var showDrivers by remember { mutableStateOf(false) }
+    var showTrophyKey by remember { mutableStateOf(false) }
     // Read so the option rows recompose when a value changes.
     val optionsVersion = settings.coreOptionsVersion
 
@@ -125,7 +126,7 @@ fun SettingsScreen(
     }
 
     val categories = remember(
-        optionsVersion, settings.libraryPaths, message, driverMessage, settings.showStats,
+        optionsVersion, settings.libraryPaths, message, driverMessage, settings.showStats, showTrophyKey,
     ) {
         listOf(
             SettingsCategory(context.getString(R.string.category_graphics), Icons.Outlined.Image) {
@@ -215,6 +216,14 @@ fun SettingsScreen(
                         onStep = { settings.updateShowStats(!settings.showStats) },
                     ),
                     SettingItem(
+                        context.getString(R.string.trophy_key), context.getString(R.string.trophy_key_desc),
+                        context.getString(
+                            if (com.hcode91.duskfern.Trophies(context.filesDir).hasKey) R.string.trophy_key_set
+                            else R.string.trophy_key_not_set,
+                        ),
+                        onConfirm = { showTrophyKey = true },
+                    ),
+                    SettingItem(
                         context.getString(R.string.clear_shader_cache), context.getString(R.string.clear_shader_cache_desc),
                         danger = true,
                         onConfirm = { message = onClearShaderCache() },
@@ -255,7 +264,7 @@ fun SettingsScreen(
     val items = categories[category].items()
     if (row >= items.size) row = (items.size - 1).coerceAtLeast(0)
 
-    OnNavKey(enabled = !showDrivers) { key ->
+    OnNavKey(enabled = !showDrivers && !showTrophyKey) { key ->
         if (!inContent) {
             when (key) {
                 NavKey.Up -> { category = (category - 1).mod(categories.size); row = 0 }
@@ -279,6 +288,7 @@ fun SettingsScreen(
         }
     }
 
+    if (showTrophyKey) TrophyKeyDialog(onClose = { showTrophyKey = false })
     if (showDrivers) {
         DriverDownloadScreen(settings, onClose = { showDrivers = false })
         return

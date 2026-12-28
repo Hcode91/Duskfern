@@ -1,0 +1,337 @@
+// SPDX-FileCopyrightText: Copyright 2026 Duskfern contributors
+// SPDX-License-Identifier: GPL-2.0-only
+
+package com.hcode91.duskfern.ui.screens
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.EmojiEvents
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.hcode91.duskfern.R
+import com.hcode91.duskfern.Trophies
+import com.hcode91.duskfern.Trophy
+import com.hcode91.duskfern.TrophyGame
+import com.hcode91.duskfern.TrophyGrade
+import com.hcode91.duskfern.ui.NavKey
+import com.hcode91.duskfern.ui.OnNavKey
+import com.hcode91.duskfern.ui.rememberImage
+import com.hcode91.duskfern.ui.theme.Dusk
+import java.text.DateFormat
+import java.util.Date
+
+/** Columns of the trophy list, also used to move through it with a controller. */
+private const val TrophyColumns = 2
+
+fun TrophyGrade.color(): Color = when (this) {
+    TrophyGrade.Platinum -> Color(0xFFA9C8E8)
+    TrophyGrade.Gold -> Color(0xFFE5B93C)
+    TrophyGrade.Silver -> Color(0xFFC3C9D4)
+    TrophyGrade.Bronze -> Color(0xFFC98A5B)
+    TrophyGrade.Unknown -> Dusk.Accent
+}
+
+/** Name to show: the real one, or its number when there is no trophy key to read the names. */
+@Composable
+fun Trophy.displayName(): String = name.ifBlank { stringResource(R.string.trophy_number, id + 1) }
+
+/** The Trophies tab: every game started in the app. [games] is null while they are being read. */
+@Composable
+fun TrophyGameList(games: List<TrophyGame>?, selected: Int, onOpen: (Int) -> Unit, modifier: Modifier = Modifier) {
+    if (games == null) return
+    if (games.isEmpty()) {
+        Column(modifier.widthIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
+            Text(stringResource(R.string.trophies_empty), style = MaterialTheme.typography.displaySmall)
+            Text(
+                stringResource(R.string.trophies_empty_desc),
+                style = MaterialTheme.typography.bodyMedium, color = Dusk.TextSecondary,
+            )
+        }
+        return
+    }
+    val state = rememberLazyListState()
+    FollowFocusedRow(state, selected)
+    LazyColumn(modifier.fillMaxWidth(), state = state, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        itemsIndexed(games, key = { _, game -> game.titleId }) { i, game ->
+            val shape = RoundedCornerShape(14.dp)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(if (i == selected) Dusk.SurfaceHigh else Dusk.Surface)
+                    .border(1.dp, if (i == selected) Dusk.Accent else Dusk.Outline, shape)
+                    .clickable { onOpen(i) }
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Picture(game.iconPath, 60.dp)
+                Column(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(game.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (game.total > 0) {
+                        Progress(game)
+                    } else {
+                        Text(
+                            stringResource(R.string.trophies_none), style = MaterialTheme.typography.bodySmall,
+                            color = Dusk.TextSecondary,
+                        )
+                    }
+                }
+                if (game.total > 0) {
+                    Text(
+                        "${game.earned * 100 / game.total} %",
+                        style = MaterialTheme.typography.titleLarge, color = Dusk.TextPrimary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Progress(game: TrophyGame) {
+    LinearProgressIndicator(
+        progress = { game.earned.toFloat() / game.total },
+        modifier = Modifier.fillMaxWidth(),
+        color = Dusk.Accent,
+        trackColor = Dusk.Outline,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            stringResource(R.string.trophies_earned, game.earned, game.total),
+            style = MaterialTheme.typography.bodySmall, color = Dusk.TextSecondary,
+        )
+        val trophies = game.sets.flatMap { it.trophies }
+        for (grade in TrophyGrade.entries) {
+            if (grade == TrophyGrade.Unknown || trophies.none { it.grade == grade }) continue
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.EmojiEvents, null, Modifier.size(14.dp), tint = grade.color())
+                Text(
+                    " ${trophies.count { it.grade == grade && it.earnedAt != null }}",
+                    style = MaterialTheme.typography.bodySmall, color = Dusk.TextSecondary,
+                )
+            }
+        }
+    }
+}
+
+/** Every trophy of one game, earned and locked. */
+@Composable
+fun TrophyListScreen(game: TrophyGame, hasKey: Boolean, onClose: () -> Unit) {
+    val trophies = remember(game) { game.sets.flatMap { it.trophies } }
+    var focused by remember(game.titleId) { mutableIntStateOf(0) }
+    val grid = rememberLazyGridState()
+    OnNavKey { key ->
+        val last = (trophies.size - 1).coerceAtLeast(0)
+        when (key) {
+            NavKey.Left -> focused = (focused - 1).coerceAtLeast(0)
+            NavKey.Right -> focused = (focused + 1).coerceAtMost(last)
+            NavKey.Up -> focused = (focused - TrophyColumns).coerceAtLeast(0)
+            NavKey.Down -> focused = (focused + TrophyColumns).coerceAtMost(last)
+            NavKey.Back, NavKey.Menu -> onClose()
+            else -> Unit
+        }
+    }
+    LaunchedEffect(focused) {
+        if (focused > 0) grid.animateScrollToItem((focused - TrophyColumns).coerceAtLeast(0))
+    }
+    Column(
+        Modifier.fillMaxSize().background(Dusk.Background).clickable(enabled = false) {}
+            .padding(horizontal = 28.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        ScreenHeader(game.title, onBack = onClose)
+        if (game.total > 0) Progress(game)
+        if (game.sets.any { it.picturesOnly }) {
+            Text(
+                stringResource(if (hasKey) R.string.trophies_key_pending else R.string.trophies_pictures_only),
+                style = MaterialTheme.typography.bodySmall, color = Dusk.TextSecondary,
+            )
+        }
+        if (trophies.isEmpty()) {
+            Text(stringResource(R.string.trophies_none), color = Dusk.TextSecondary)
+        }
+        LazyVerticalGrid(
+            GridCells.Fixed(TrophyColumns),
+            Modifier.weight(1f),
+            state = grid,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            itemsIndexed(trophies) { i, trophy -> TrophyRow(trophy, focused = i == focused) { focused = i } }
+        }
+    }
+}
+
+@Composable
+private fun TrophyRow(trophy: Trophy, focused: Boolean, onClick: () -> Unit) {
+    val earnedAt = trophy.earnedAt
+    val secret = trophy.hidden && earnedAt == null
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (earnedAt != null) Dusk.SurfaceHigh else Dusk.Surface)
+            .border(1.dp, if (focused) Dusk.Accent else Color.Transparent, shape)
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Picture(if (secret) null else trophy.iconPath, 64.dp, locked = earnedAt == null)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(
+                if (secret) stringResource(R.string.trophy_hidden) else trophy.displayName(),
+                style = MaterialTheme.typography.titleSmall,
+                color = if (earnedAt != null) Dusk.TextPrimary else Dusk.TextSecondary,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (!secret && trophy.detail.isNotBlank()) {
+                Text(
+                    trophy.detail, style = MaterialTheme.typography.bodySmall, color = Dusk.TextSecondary,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                if (earnedAt == null) stringResource(R.string.trophy_locked)
+                else stringResource(
+                    R.string.trophy_earned_on,
+                    remember(earnedAt) {
+                        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(earnedAt * 1000))
+                    },
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (earnedAt != null) Dusk.Accent else Dusk.TextMuted,
+            )
+        }
+        if (earnedAt != null || trophy.grade != TrophyGrade.Unknown) {
+            Icon(
+                Icons.Outlined.EmojiEvents, null, Modifier.size(24.dp),
+                tint = trophy.grade.color().copy(alpha = if (earnedAt != null) 1f else 0.45f),
+            )
+        }
+    }
+}
+
+/** A trophy or game picture; locked ones are grey and dimmed. */
+@Composable
+fun Picture(path: String?, size: Dp, locked: Boolean = false) {
+    val image by rememberImage(path, 160)
+    Box(
+        Modifier.size(size).clip(RoundedCornerShape(8.dp)).background(Dusk.SurfaceHigh),
+        contentAlignment = Alignment.Center,
+    ) {
+        val bitmap = image
+        if (bitmap != null) {
+            Image(
+                bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+                alpha = if (locked) 0.4f else 1f,
+                colorFilter = if (locked) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null,
+            )
+        } else {
+            Icon(Icons.Outlined.EmojiEvents, null, Modifier.size(size / 2), tint = Dusk.TextMuted)
+        }
+    }
+}
+
+/** Asks for the player's own trophy key. */
+@Composable
+fun TrophyKeyDialog(onClose: () -> Unit) {
+    val context = LocalContext.current
+    val trophies = remember { Trophies(context.filesDir) }
+    var text by remember { mutableStateOf("") }
+    var wrong by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = Dusk.Surface,
+        title = { Text(stringResource(R.string.trophy_key)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.trophy_key_help), style = MaterialTheme.typography.bodySmall, color = Dusk.TextSecondary)
+                OutlinedTextField(
+                    text, { text = it; wrong = false },
+                    singleLine = true, isError = wrong, modifier = Modifier.fillMaxWidth(),
+                )
+                if (wrong) {
+                    Text(stringResource(R.string.trophy_key_invalid), style = MaterialTheme.typography.bodySmall, color = Dusk.Bad)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { if (trophies.setKey(text)) onClose() else wrong = true }) {
+                Text(stringResource(R.string.save))
+            }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.close)) } },
+    )
+}
+
+/** The message shown over the game when a trophy is earned. */
+@Composable
+fun TrophyPopup(trophy: Trophy, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .widthIn(min = 240.dp, max = 380.dp)
+            .background(Color(0xF0111018), RoundedCornerShape(14.dp))
+            .border(1.dp, trophy.grade.color().copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Picture(trophy.iconPath, 48.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f, fill = false)) {
+            Text(stringResource(R.string.trophy_earned_title), style = MaterialTheme.typography.bodySmall, color = Dusk.TextSecondary)
+            Text(
+                trophy.displayName(), style = MaterialTheme.typography.titleSmall, color = Dusk.TextPrimary,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Icon(Icons.Outlined.EmojiEvents, null, Modifier.size(24.dp), tint = trophy.grade.color())
+    }
+}
