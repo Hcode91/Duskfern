@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <charconv>
 #include <cstdlib>
 #include <cstring>
 #include <cstdio>
@@ -49,6 +50,7 @@ __attribute__((weak)) u64 FexCurrentGuestStackTop() noexcept {
 #include <set>
 #include <optional>
 #include <shared_mutex>
+#include <span>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -342,55 +344,89 @@ bool RangesOverlap(const GuestExecutionRange& lhs, const GuestExecutionRange& rh
   return lhsEnd >= lhs.Begin && rhsEnd >= rhs.Begin && lhs.Begin < rhsEnd && rhs.Begin < lhsEnd;
 }
 
-EngineResult<bool> ValidateHostMapping(const GuestExecutionRange& range) {
+// Guest code ranges already found mapped, readable and sealed. Almost all of them are the pages
+// that calls out of guest code go through. There is one per HLE function, well over a thousand,
+// and they stay as they are until the process ends, so checking them once is enough.
+class CheckedCodeRanges final {
+public:
+  bool Contains(const GuestExecutionRange& range) {
+    std::shared_lock lock {Mutex};
+    const auto found = Ranges.find(range.Begin);
+    return found != Ranges.end() && found->second == range.Size;
+  }
+
+  void Add(std::span<const GuestExecutionRange> ranges) {
+    std::unique_lock lock {Mutex};
+    for (const auto& range : ranges) {
+      if (range.Executable && !range.Writable) Ranges[range.Begin] = range.Size;
+    }
+  }
+
+private:
+  std::shared_mutex Mutex;
+  std::unordered_map<std::uintptr_t, std::size_t> Ranges;
+};
+
+CheckedCodeRanges& CheckedCode() {
+  static CheckedCodeRanges checked;
+  return checked;
+}
+
+// Checks all ranges in one pass over the process's mappings. The ranges must be sorted by address
+// and must not overlap. This runs for every guest thread and for every call from a host thread into
+// guest code, and the list of mappings is thousands of lines long, so it must not be read once per
+// range: that took one to two seconds per thread.
+EngineResult<bool> ValidateHostMappings(std::span<const GuestExecutionRange> ranges) {
+  if (ranges.empty()) return true;
   std::ifstream maps {"/proc/self/maps"};
   if (!maps.is_open()) {
     const auto error = errno == 0 ? EACCES : errno;
-    std::fprintf(stderr,
-                 "BACHATA_FEX_MAPPING_FAIL reason=proc_maps_open error=%d begin=%#lx size=%#lx "
-                 "executable=%d writable=%d\n",
-                 error, static_cast<unsigned long>(range.Begin),
-                 static_cast<unsigned long>(range.Size), range.Executable, range.Writable);
+    std::fprintf(stderr, "BACHATA_FEX_MAPPING_FAIL reason=proc_maps_open error=%d ranges=%zu\n", error,
+                 ranges.size());
     return Failure(EngineStage::Mapping, error);
   }
 
-  const auto rangeEnd = range.Begin + range.Size;
-  std::uintptr_t covered = range.Begin;
+  size_t index = 0;
+  std::uintptr_t covered = ranges[0].Begin;
   std::string line;
-  while (std::getline(maps, line)) {
-    unsigned long mapBegin {};
-    unsigned long mapEnd {};
-    char permissions[5] {};
-    if (std::sscanf(line.c_str(), "%lx-%lx %4s", &mapBegin, &mapEnd, permissions) != 3) continue;
-    const auto begin = static_cast<std::uintptr_t>(mapBegin);
-    const auto end = static_cast<std::uintptr_t>(mapEnd);
-    if (end <= covered) continue;
-    if (begin > covered) break;
-    // FEX translates guest instructions into its own executable code cache. Guest code only
-    // needs to be readable on the host, and must be sealed against writes before translation.
-    if (range.Executable && (permissions[0] != 'r' || permissions[1] == 'w')) {
-      std::fprintf(stderr,
-                   "BACHATA_FEX_MAPPING_FAIL reason=host_guest_code_permission error=%d "
-                   "begin=%#lx size=%#lx executable=%d writable=%d host_begin=%#lx "
-                   "host_end=%#lx host_permissions=%s\n",
-                   EACCES, static_cast<unsigned long>(range.Begin),
-                   static_cast<unsigned long>(range.Size), range.Executable, range.Writable,
-                   static_cast<unsigned long>(begin), static_cast<unsigned long>(end), permissions);
-      return Failure(EngineStage::Mapping, EACCES);
+  while (index < ranges.size() && std::getline(maps, line)) {
+    std::uintptr_t begin {};
+    std::uintptr_t end {};
+    const char* const text = line.data();
+    const char* const textEnd = text + line.size();
+    const auto first = std::from_chars(text, textEnd, begin, 16);
+    if (first.ec != std::errc {} || first.ptr == textEnd || *first.ptr != '-') continue;
+    const auto second = std::from_chars(first.ptr + 1, textEnd, end, 16);
+    if (second.ec != std::errc {} || textEnd - second.ptr < 5) continue;
+    const char* const permissions = second.ptr + 1;
+
+    // One mapping can hold several ranges, and one range can span several mappings.
+    while (index < ranges.size() && end > covered && begin <= covered) {
+      const auto& range = ranges[index];
+      // FEX translates guest instructions into its own executable code cache. Guest code only
+      // needs to be readable on the host, and must be sealed against writes before translation.
+      const bool badCode = range.Executable && (permissions[0] != 'r' || permissions[1] == 'w');
+      const bool badData = range.Writable && (permissions[1] != 'w' || permissions[2] == 'x');
+      if (badCode || badData) {
+        std::fprintf(stderr,
+                     "BACHATA_FEX_MAPPING_FAIL reason=%s error=%d begin=%#lx size=%#lx executable=%d "
+                     "writable=%d host_begin=%#lx host_end=%#lx host_permissions=%.4s\n",
+                     badCode ? "host_guest_code_permission" : "host_write_permission", EACCES,
+                     static_cast<unsigned long>(range.Begin), static_cast<unsigned long>(range.Size),
+                     range.Executable, range.Writable, static_cast<unsigned long>(begin),
+                     static_cast<unsigned long>(end), permissions);
+        return Failure(EngineStage::Mapping, EACCES);
+      }
+      const auto rangeEnd = range.Begin + range.Size;
+      covered = std::min(end, rangeEnd);
+      if (covered != rangeEnd) break;
+      if (++index < ranges.size()) covered = ranges[index].Begin;
     }
-    if (range.Writable && (permissions[1] != 'w' || permissions[2] == 'x')) {
-      std::fprintf(stderr,
-                   "BACHATA_FEX_MAPPING_FAIL reason=host_write_permission error=%d begin=%#lx "
-                   "size=%#lx executable=%d writable=%d host_begin=%#lx host_end=%#lx "
-                   "host_permissions=%s\n",
-                   EACCES, static_cast<unsigned long>(range.Begin),
-                   static_cast<unsigned long>(range.Size), range.Executable, range.Writable,
-                   static_cast<unsigned long>(begin), static_cast<unsigned long>(end), permissions);
-      return Failure(EngineStage::Mapping, EACCES);
-    }
-    covered = std::min(end, rangeEnd);
-    if (covered == rangeEnd) return true;
+    if (index < ranges.size() && begin > covered) break;
   }
+  if (index == ranges.size()) return true;
+
+  const auto& range = ranges[index];
   std::fprintf(stderr,
                "BACHATA_FEX_MAPPING_FAIL reason=host_mapping_gap error=%d begin=%#lx size=%#lx "
                "executable=%d writable=%d covered=%#lx\n",
@@ -421,24 +457,33 @@ EngineResult<bool> ValidateRequest(const GuestExecutionRequest& request) {
                    static_cast<unsigned long>(range.Size));
       return Failure(EngineStage::Mapping, EACCES);
     }
-    for (size_t previous = 0; previous < index; ++previous) {
-      if (RangesOverlap(range, request.MappedRanges[previous])) {
-        const auto& prior = request.MappedRanges[previous];
-        std::fprintf(stderr,
-                     "BACHATA_FEX_MAPPING_FAIL reason=guest_overlap error=%d previous=%zu "
-                     "previous_begin=%#lx previous_size=%#lx index=%zu begin=%#lx size=%#lx\n",
-                     EACCES, previous, static_cast<unsigned long>(prior.Begin),
-                     static_cast<unsigned long>(prior.Size), index,
-                     static_cast<unsigned long>(range.Begin),
-                     static_cast<unsigned long>(range.Size));
-        return Failure(EngineStage::Mapping, EACCES);
-      }
-    }
-    const auto hostMapping = ValidateHostMapping(range);
-    if (const auto* failure = std::get_if<EngineFailure>(&hostMapping)) return *failure;
     executableRip |= range.Executable && Contains(range, request.Rip, 1);
     writableStack |= range.Writable && Contains(range, request.Rsp, 1);
   }
+
+  auto sorted = request.MappedRanges;
+  std::ranges::sort(sorted, {}, &GuestExecutionRange::Begin);
+  for (size_t index = 1; index < sorted.size(); ++index) {
+    const auto& prior = sorted[index - 1];
+    const auto& range = sorted[index];
+    if (RangesOverlap(range, prior)) {
+      std::fprintf(stderr,
+                   "BACHATA_FEX_MAPPING_FAIL reason=guest_overlap error=%d previous_begin=%#lx "
+                   "previous_size=%#lx begin=%#lx size=%#lx\n",
+                   EACCES, static_cast<unsigned long>(prior.Begin),
+                   static_cast<unsigned long>(prior.Size), static_cast<unsigned long>(range.Begin),
+                   static_cast<unsigned long>(range.Size));
+      return Failure(EngineStage::Mapping, EACCES);
+    }
+  }
+
+  std::erase_if(sorted, [](const GuestExecutionRange& range) {
+    return range.Executable && !range.Writable && CheckedCode().Contains(range);
+  });
+  const auto hostMappings = ValidateHostMappings(sorted);
+  if (const auto* failure = std::get_if<EngineFailure>(&hostMappings)) return *failure;
+  CheckedCode().Add(sorted);
+
   if (!executableRip || !writableStack) {
     return Failure(EngineStage::Request, EFAULT);
   }
