@@ -24,7 +24,7 @@ public abstract class KeyboardRequests {
     }
 
     public static void getKeyboardMapping(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException, XRequestError {
-        byte firstKeycode = inputStream.readByte();
+        int firstKeycode = inputStream.readUnsignedByte();
         int count = inputStream.readUnsignedByte();
         inputStream.skip(2);
 
@@ -32,14 +32,16 @@ public abstract class KeyboardRequests {
             outputStream.writeByte(RESPONSE_CODE_SUCCESS);
             outputStream.writeByte(KEYSYMS_PER_KEYCODE);
             outputStream.writeShort(client.getSequenceNumber());
-            outputStream.writeInt(count);
+            // The length counts keysyms, not keycodes. Xlib sizes its table by it and then reads
+            // KEYSYMS_PER_KEYCODE entries for every keycode it asked for.
+            int keysymCount = count * KEYSYMS_PER_KEYCODE;
+            outputStream.writeInt(keysymCount);
             outputStream.writePad(24);
 
-            int i = firstKeycode - Keyboard.MIN_KEYCODE;
-            while (count != 0) {
-                outputStream.writeInt(client.xServer.keyboard.keysyms[i]);
-                count--;
-                i++;
+            int[] keysyms = client.xServer.keyboard.keysyms;
+            int first = (firstKeycode - Keyboard.MIN_KEYCODE) * KEYSYMS_PER_KEYCODE;
+            for (int i = first; i < first + keysymCount; i++) {
+                outputStream.writeInt(i >= 0 && i < keysyms.length ? keysyms[i] : 0);
             }
         }
     }
