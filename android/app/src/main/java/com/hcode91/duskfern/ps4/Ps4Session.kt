@@ -223,7 +223,8 @@ class Ps4Session(
         Log.i(TAG, "started PS4 core: ${command.joinToString(" ")}")
         val out = logFile.outputStream().buffered()
         val outLock = Any()
-        thread(name = "ps4-log", isDaemon = true) {
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        val logThread = thread(name = "ps4-log", isDaemon = true) {
             runCatching {
                 val buffer = ByteArray(16 * 1024)
                 val input = proc.inputStream
@@ -262,8 +263,38 @@ class Ps4Session(
         thread(name = "ps4-wait", isDaemon = true) {
             val code = proc.waitFor()
             Log.i(TAG, "PS4 core exited with $code")
+            logThread.join(2000)
+            val ranFor = android.os.SystemClock.elapsedRealtime() - startedAt
+            runCatching { logFile.appendText(exitReport(code, ranFor)) }
             setState(State.Stopped)
             listener?.onExited(code)
+        }
+    }
+
+    /**
+     * What the core's own log cannot say: its exit code, and after a crash the last messages of
+     * this process (X server, Vortek, GPU driver). A core that died before it drew anything also
+     * gets its unpacked files checked.
+     */
+    private fun exitReport(code: Int, ranForMs: Long): String = buildString {
+        append("\n[Duskfern.Exit] core exited with $code after ${ranForMs / 1000.0} s")
+        if (code in 129..192) append(" (signal ${code - 128})")
+        append(", frames=${framesPresented.get()}\n")
+        if (code == 0) return@buildString
+        if (framesPresented.get() == 0L) {
+            runCatching { Ps4Runtime.checkFiles(context) }
+                .onSuccess { bad ->
+                    append(
+                        if (bad.isEmpty()) "[Duskfern.Exit] core files are intact\n"
+                        else "[Duskfern.Exit] damaged core files, unpacking again on the next launch: $bad\n",
+                    )
+                }
+                .onFailure { append("[Duskfern.Exit] could not check the core files: $it\n") }
+        }
+        runCatching {
+            val pid = android.os.Process.myPid().toString()
+            val logcat = ProcessBuilder("logcat", "-d", "-t", "300", "--pid=$pid").redirectErrorStream(true).start()
+            append("[Duskfern.Exit] app messages:\n").append(logcat.inputStream.bufferedReader().readText())
         }
     }
 
