@@ -25,7 +25,7 @@ static constexpr std::array<PthreadPrio, 3> ThrPriorities = {{
 }};
 
 PthreadAttr PthreadAttrDefault = {
-    .sched_policy = SchedPolicy::Other,
+    .sched_policy = SchedPolicy::Fifo,
     .sched_inherit = PthreadInheritSched,
     .prio = ORBIS_KERNEL_PRIO_FIFO_DEFAULT,
     .suspend = false,
@@ -260,7 +260,7 @@ int PS4_SYSV_ABI posix_pthread_attr_get_np(PthreadT pthread, PthreadAttrT* dstat
     if (True(pthread->flags & ThreadFlags::Detached)) {
         attr.flags |= PthreadAttrFlags::Detached;
     }
-    pthread->lock.unlock();
+    pthread->lock->unlock();
     memcpy(dst, &attr, sizeof(PthreadAttr));
     LOG_INFO(Kernel_Pthread, "attr_get_np: thread '{}' stack={} size={:#x} (top {:#x})",
              pthread->name, fmt::ptr(attr.stackaddr_attr), attr.stacksize_attr,

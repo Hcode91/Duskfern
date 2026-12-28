@@ -122,7 +122,7 @@ void Scheduler::Wait(u64 tick) {
 }
 
 void Scheduler::PopPendingOperations() {
-    std::unique_lock lk(priority_pending_ops_mutex);
+    std::unique_lock lk(pending_ops_mutex);
     // SubmitExecution's in-flight limit periodically advances the cached GPU tick. Querying the
     // timeline semaphore here makes Turnip enter a blocking ioctl on every submission, defeating
     // that batching. Only reclaim objects already proven idle; Finish() drains after its wait.

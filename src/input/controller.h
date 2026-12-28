@@ -117,6 +117,7 @@ private:
     // m_state_mutex must be held by the caller.
     void PushStateLocked(u64 timestamp = 0);
     void UpdateOrientationLocked(u64 timestamp);
+    void UpdateTouchLocked(int touch_index, bool touch_down, float x, float y, u64 timestamp);
 
     u8 m_next_touch_id{1};
     u64 m_touch_down_timestamp{};

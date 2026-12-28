@@ -120,7 +120,7 @@ void GameController::ApplyRemoteState(OrbisPadButtonDataOffset buttons,
     for (int i = 0; i < std::to_underlying(Axis::AxisMax); ++i) {
         m_state.OnAxis(static_cast<Input::Axis>(i), axes[i], timestamp, false);
     }
-    m_state.OnTouchpad(0, touch_down, touch_x, touch_y);
+    UpdateTouchLocked(0, touch_down, touch_x, touch_y, timestamp);
     PushStateLocked(timestamp);
 }
 
@@ -153,6 +153,12 @@ void GameController::SetTouchpadState(int touch_index, bool touch_down, float x,
 
     std::lock_guard lock{m_state_mutex};
     const u64 timestamp = Libraries::Kernel::sceKernelGetProcessTime();
+    UpdateTouchLocked(touch_index, touch_down, x, y, timestamp);
+    PushStateLocked(timestamp);
+}
+
+void GameController::UpdateTouchLocked(int touch_index, bool touch_down, float x, float y,
+                                       u64 timestamp) {
     const bool was_pressed = m_state.touchpad[0].state || m_state.touchpad[1].state;
     auto& touch = m_state.touchpad[touch_index];
     if (touch_down && !touch.state) {
@@ -166,7 +172,6 @@ void GameController::SetTouchpadState(int touch_index, bool touch_down, float x,
     } else if (was_pressed && !is_pressed) {
         m_touch_down_timestamp = 0;
     }
-    PushStateLocked(timestamp);
 }
 
 void GameController::ConnectController(SDL_Gamepad* pad) {
