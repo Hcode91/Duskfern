@@ -2,8 +2,7 @@
 #
 # Builds the PS4 core (shadPS4 for ARM64 with FEX) from the commit named in CORE_REF, together
 # with the Linux runtime it runs in, and publishes them as the release "core-<commit>". The APK
-# workflow bundles that release, so this only runs when CORE_REF changes. It ends by starting
-# the APK build of the same branch.
+# workflow bundles that release, so this only runs when CORE_REF changes. It then builds the APK.
 
 name: Build core
 
@@ -20,7 +19,6 @@ concurrency:
 
 permissions:
   contents: write
-  actions: write
 
 jobs:
   build:
@@ -28,9 +26,6 @@ jobs:
     timeout-minutes: 300
     container:
       image: debian:trixie
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
     steps:
       - name: Install git
         run: |
@@ -129,9 +124,6 @@ jobs:
           make_latest: false
           files: dist/*
 
-      - name: Build the APK with this core
-        run: |
-          curl -fsS -X POST \
-            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/$GH_REPO/actions/workflows/build-apk.yml/dispatches" \
-            -d "{\"ref\":\"${GITHUB_REF_NAME}\"}"
+  apk:
+    needs: build
+    uses: ./.github/workflows/build-apk.yml

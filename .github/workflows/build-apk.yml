@@ -7,6 +7,8 @@ on:
       - 'android/**'
       - '.github/workflows/build-apk.yml'
   workflow_dispatch:
+  # Build core calls this once the core it made is published.
+  workflow_call:
 
 concurrency:
   group: apk-${{ github.ref }}
@@ -35,7 +37,7 @@ jobs:
           dl="$RUNNER_TEMP/core"
           if ! gh release download "$tag" -R "$GITHUB_REPOSITORY" -D "$dl" \
               -p runtime.zip -p manifest.json -p libps4_host_loader.so; then
-            echo "::notice::The PS4 core ($tag) isn't built yet. 'Build core' starts this workflow again when it is done."
+            echo "::notice::The PS4 core ($tag) isn't built yet. 'Build core' makes the APK when it is done."
             echo "ready=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
