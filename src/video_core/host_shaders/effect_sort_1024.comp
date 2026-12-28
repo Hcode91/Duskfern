@@ -1,0 +1,77 @@
+// SPDX-FileCopyrightText: Copyright 2026 PocketOberon and Duskfern contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#version 450
+
+// Does what the 1024-element sorting shader of Unity's visual effects does, without its barriers.
+// The game's version sorts in shared memory with 256 threads that wait for each other 55 times.
+// That is more threads than an Adreno runs as one wave, and its driver gets stuck there for seconds.
+// Here every thread works out the final place of four elements by itself.
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+// Same bindings and push constants as the shader it replaces.
+layout(std430, binding = 0) readonly buffer Constants { uint constants[]; };
+layout(std430, binding = 1) readonly buffer DeadCount { uint dead_count[]; };
+layout(std430, binding = 2) readonly buffer Input { uint elements[]; }; // distance, index
+layout(std430, binding = 3) buffer Output { uint sorted[]; };
+
+layout(push_constant) uniform PushData {
+    vec4 viewport;
+    uvec4 ud_regs[4];
+    uvec4 buf_offsets[2];
+} push;
+
+const uint GroupSize = 1024;
+
+uint BufferOffset(uint index) {
+    return bitfieldExtract(push.buf_offsets[0].x, int(index) * 8, 8) >> 2;
+}
+
+// Orders like the float it came from, but also gives a NaN a fixed place.
+uint OrderedBits(uint bits) {
+    return (bits & 0x80000000u) != 0u ? ~bits : bits | 0x80000000u;
+}
+
+void main() {
+    const uint capacity = constants[BufferOffset(0)];
+    const uint dead_offset = constants[BufferOffset(0) + 1u];
+    const uint count = capacity - dead_count[BufferOffset(1) + (dead_offset >> 2)];
+    const uint out_size = push.ud_regs[0].x;
+    const uint group = gl_WorkGroupID.x;
+    if (group > (count >> 10)) {
+        return;
+    }
+    const uint start = group * GroupSize;
+    const uint end = min(start + GroupSize, max(count, start));
+    const uint in_offset = BufferOffset(2);
+    const uint out_offset = BufferOffset(3);
+
+    for (uint part = 0u; part < 4u; ++part) {
+        const uint self = start + part * 256u + gl_LocalInvocationID.x;
+        if (self >= end) {
+            return;
+        }
+        const uint key = OrderedBits(elements[in_offset + self * 2u]);
+        const uint value = elements[in_offset + self * 2u + 1u];
+        // Largest distance first, then smallest index.
+        uint place = start;
+        for (uint other = start; other < end; ++other) {
+            const uint other_key = OrderedBits(elements[in_offset + other * 2u]);
+            if (other_key < key) {
+                continue;
+            }
+            if (other_key > key) {
+                ++place;
+                continue;
+            }
+            const uint other_value = elements[in_offset + other * 2u + 1u];
+            if (other_value < value || (other_value == value && other < self)) {
+                ++place;
+            }
+        }
+        if (place < out_size) {
+            sorted[out_offset + place] = value;
+        }
+    }
+}

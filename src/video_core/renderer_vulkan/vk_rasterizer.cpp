@@ -263,6 +263,31 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
     RetireIsolatedReadConstSnapshots();
 }
 
+bool Rasterizer::BeginWatchedDispatch(const ComputePipeline& pipeline) {
+    constexpr u32 AlwaysWatched = 2;
+    auto& entry = watched_pipelines[&pipeline];
+    if (entry.draws++ >= AlwaysWatched && !entry.slow) {
+        return false;
+    }
+    scheduler.Finish();
+    watched_draw_start = std::chrono::steady_clock::now();
+    return true;
+}
+
+void Rasterizer::EndWatchedDispatch(const ComputePipeline& pipeline) {
+    scheduler.Finish();
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - watched_draw_start)
+                             .count();
+    auto& entry = watched_pipelines[&pipeline];
+    entry.slow = elapsed >= 15;
+    if (entry.slow && entry.slow_logs++ < 40) {
+        LOG_WARNING(Render_Vulkan, "cs={:#x} dispatch={} took {} ms",
+                    pipeline.GetStage(Shader::LogicalStage::Compute).pgm_hash, entry.draws - 1,
+                    elapsed);
+    }
+}
+
 bool Rasterizer::BeginWatchedDraw(const GraphicsPipeline& pipeline, VAddr indirect_args) {
     constexpr u32 AlwaysWatched = 2;
     constexpr u32 MaxSlowLogs = 6;
@@ -435,6 +460,7 @@ void Rasterizer::DispatchDirect() {
         return;
     }
 
+    const bool watched = BeginWatchedDispatch(*pipeline);
     if (!BindResources(pipeline)) {
         return;
     }
@@ -450,6 +476,9 @@ void Rasterizer::DispatchDirect() {
                   .kind = "dispatch",
                   .shaders = {cs.pgm_hash, 0},
                   .counts = {cs_program.dim_x, cs_program.dim_y, cs_program.dim_z}});
+    if (watched) {
+        EndWatchedDispatch(*pipeline);
+    }
 
     ResetBindings();
 }
@@ -465,6 +494,7 @@ void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
         return;
     }
 
+    const bool watched = BeginWatchedDispatch(*pipeline);
     if (!BindResources(pipeline)) {
         return;
     }
@@ -483,6 +513,9 @@ void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
                   .kind = "dispatch-indirect",
                   .shaders = {pipeline->GetStage(Shader::LogicalStage::Compute).pgm_hash, 0},
                   .counts = {}});
+    if (watched) {
+        EndWatchedDispatch(*pipeline);
+    }
 
     ResetBindings();
 }

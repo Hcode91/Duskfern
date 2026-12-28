@@ -33,6 +33,8 @@ namespace Vulkan {
 class Scheduler;
 class RenderState;
 class GraphicsPipeline;
+class ComputePipeline;
+class Pipeline;
 
 class Rasterizer {
 public:
@@ -129,6 +131,8 @@ private:
     /// timed, and what they read is logged. Returns true if this draw is being watched.
     bool BeginWatchedDraw(const GraphicsPipeline& pipeline, VAddr indirect_args);
     void EndWatchedDraw(const GraphicsPipeline& pipeline);
+    bool BeginWatchedDispatch(const ComputePipeline& pipeline);
+    void EndWatchedDispatch(const ComputePipeline& pipeline);
 
     void ResetBindings() {
         for (auto& image_id : bound_images) {
@@ -178,7 +182,7 @@ private:
         u32 slow_logs;
         bool slow;
     };
-    std::unordered_map<const GraphicsPipeline*, WatchedPipeline> watched_pipelines;
+    std::unordered_map<const Pipeline*, WatchedPipeline> watched_pipelines;
     std::unordered_set<u64> skipped_dispatches;
     std::chrono::steady_clock::time_point watched_draw_start{};
     using ImageBindingInfo = std::pair<VideoCore::ImageId, VideoCore::TextureCache::ImageDesc>;

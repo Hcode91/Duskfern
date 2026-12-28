@@ -16,6 +16,7 @@
 #include "shader_recompiler/runtime_info.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/cache_storage.h"
+#include "video_core/host_shaders/effect_sort_1024_comp.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/renderer_vulkan/legacy_vertex_attributes.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -637,6 +638,18 @@ bool PipelineCache::RefreshComputeKey() {
     return true;
 }
 
+/// The shader Unity's visual effects sort up to 1024 particles with. See effect_sort_1024.comp.
+static bool IsEffectSort1024(const Shader::Info& info, const Shader::RuntimeInfo& runtime_info) {
+    constexpr u64 Hash = 0xbe8b2e198021e423;
+    if (info.pgm_hash != Hash || info.stage != Stage::Compute) {
+        return false;
+    }
+    const auto& cs = runtime_info.cs_info;
+    const std::array<u32, 3> threads{256, 1, 1};
+    return cs.workgroup_size == threads && info.buffers.size() == 4 && info.images.empty() &&
+           std::ranges::none_of(info.buffers, [](const auto& desc) { return desc.IsSpecial(); });
+}
+
 vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::RuntimeInfo& runtime_info,
                                               const std::span<const u32>& code, size_t perm_idx,
                                               Shader::Backend::Bindings& binding) {
@@ -646,7 +659,17 @@ vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::Runtim
     RememberShader(GetShaderName(info.stage, info.pgm_hash, perm_idx), code);
 
     const auto ir_program = Shader::TranslateProgram(code, pools, info, runtime_info, profile);
+    const Shader::Backend::Bindings first_binding = binding;
     auto spv = Shader::Backend::SPIRV::EmitSPIRV(profile, runtime_info, ir_program, binding);
+    if (IsEffectSort1024(info, runtime_info) && first_binding.unified == 0 &&
+        first_binding.buffer == 0) {
+        auto replacement = CompileToSPV(HostShaders::EFFECT_SORT_1024_COMP,
+                                        vk::ShaderStageFlagBits::eCompute);
+        if (!replacement.empty()) {
+            LOG_INFO(Render_Vulkan, "Using our own version of cs {:#x}", info.pgm_hash);
+            spv = std::move(replacement);
+        }
+    }
     DumpShader(spv, info.pgm_hash, info.stage, perm_idx, "spv");
     if (Shader::Backend::SPIRV::ShouldSplitFmaNoContraction(info.pgm_hash, info.stage) &&
         EmulatorSettings.IsDumpShaders()) {
