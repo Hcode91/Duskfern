@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <atomic>
 #include <ranges>
 #include "common/assert.h"
 #include "common/logging/log.h"
@@ -33,8 +34,11 @@ static vk::ImageUsageFlags ImageUsageFlags(const Vulkan::Instance* instance,
             }
             // Always create images with storage flag to avoid needing re-creation in case of e.g
             // compute clears This sacrifices a bit of performance but is less work. ExtendedUsage
-            // flag is also used.
-            usage |= vk::ImageUsageFlagBits::eStorage;
+            // flag is also used. The exception here is for multisample images when storage is not
+            // supported, where even with ExtendedUsage we may get only one supported sample back.
+            if (info.num_samples == 1 || instance->IsMultisampleStorageImageSupported()) {
+                usage |= vk::ImageUsageFlagBits::eStorage;
+            }
         }
     } else {
         // Similarly to above, we specify storage usage. This is typically not supported by
@@ -188,6 +192,15 @@ Image::Image(const Vulkan::Instance& instance_, Vulkan::Scheduler& scheduler_,
         .usage = usage_flags,
         .initialLayout = vk::ImageLayout::eUndefined,
     };
+
+    if (info.num_samples > 1) {
+        static std::atomic<u32> logged{};
+        if (logged++ < 12) {
+            LOG_INFO(Render_Vulkan, "Multisampled image {}x{} {} samples: game {} host {}",
+                     info.size.width, info.size.height, vk::to_string(supported_format),
+                     info.num_samples, vk::to_string(image_ci.samples));
+        }
+    }
 
     backing = &backing_images.emplace_back();
     backing->num_samples = info.num_samples;
@@ -390,12 +403,12 @@ void Image::Upload(std::span<const vk::BufferImageCopy> upload_copies, vk::Buffe
     // Provenance for late DEVICE_LOST digs. Keep this below normal release verbosity because
     // uploads happen many times per frame.
     LOG_TRACE(Render_Vulkan,
-                "COPY_BUFFER_TO_IMAGE_PROV srcBuffer={:#x} offset={:#x} size={:#x} "
-                "dstImage={:#x} tick={} copies={} width={} height={} guestSize={:#x} "
-                "path=Image::Upload",
-                u64(VkBuffer(buffer)), offset, info.guest_size, u64(VkImage(GetImage())),
-                scheduler->CurrentTick(), static_cast<u32>(upload_copies.size()), info.size.width,
-                info.size.height, info.guest_size);
+              "COPY_BUFFER_TO_IMAGE_PROV srcBuffer={:#x} offset={:#x} size={:#x} "
+              "dstImage={:#x} tick={} copies={} width={} height={} guestSize={:#x} "
+              "path=Image::Upload",
+              u64(VkBuffer(buffer)), offset, info.guest_size, u64(VkImage(GetImage())),
+              scheduler->CurrentTick(), static_cast<u32>(upload_copies.size()), info.size.width,
+              info.size.height, info.guest_size);
     cmdbuf.copyBufferToImage(buffer, GetImage(), vk::ImageLayout::eTransferDstOptimal,
                              upload_copies);
     cmdbuf.pipelineBarrier2(vk::DependencyInfo{
@@ -806,6 +819,22 @@ void Image::SetBackingSamples(u32 num_samples, bool copy_backing) {
     auto it = std::ranges::find(backing_images, num_samples, &BackingImage::num_samples);
     if (it == backing_images.end()) {
         auto new_image_ci = backing->image.image_ci;
+        if (num_samples > 1 && !instance->IsMultisampleStorageImageSupported() &&
+            (new_image_ci.usage & vk::ImageUsageFlagBits::eStorage)) {
+            // This image was made with one sample and storage usage, which rules out more samples.
+            // Ask again without it, or the new backing would not match the pipelines drawing to it.
+            new_image_ci.usage &= ~vk::ImageUsageFlagBits::eStorage;
+            const auto properties = instance->GetPhysicalDevice().getImageFormatProperties2({
+                .format = new_image_ci.format,
+                .type = new_image_ci.imageType,
+                .tiling = new_image_ci.tiling,
+                .usage = new_image_ci.usage,
+                .flags = new_image_ci.flags,
+            });
+            if (properties.result == vk::Result::eSuccess) {
+                supported_samples = properties.value.imageFormatProperties.sampleCounts;
+            }
+        }
         new_image_ci.samples = LiverpoolToVK::NumSamples(num_samples, supported_samples);
 
         new_backing = &backing_images.emplace_back();
@@ -862,8 +891,10 @@ void Image::SetBackingSamples(u32 num_samples, bool copy_backing) {
 
         // Copy between ms and non ms backing images
         blit_helper->CopyBetweenMsImages(
-            info.size.width, info.size.height, new_backing->num_samples, info.pixel_format,
-            backing->num_samples > 1, backing->image, new_backing->image);
+            info.size.width, info.size.height,
+            static_cast<u32>(new_backing->image.image_ci.samples), info.pixel_format,
+            backing->image.image_ci.samples != vk::SampleCountFlagBits::e1, backing->image,
+            new_backing->image);
 
         // Update current layout in tracker to new backings layout
         new_backing->state.layout = dst_layout;

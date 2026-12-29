@@ -437,6 +437,11 @@ public:
         return properties.limits.framebufferColorSampleCounts;
     }
 
+    /// Returns whether shaderStorageImageMultisample is supported.
+    bool IsMultisampleStorageImageSupported() const {
+        return features.shaderStorageImageMultisample;
+    }
+
     /// Returns the sample count flags supported by depth buffer.
     vk::SampleCountFlags GetDepthSampleCounts() const {
         return properties.limits.framebufferDepthSampleCounts &
