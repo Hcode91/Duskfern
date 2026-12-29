@@ -1,0 +1,18 @@
+{
+  "title": "Super Bullet Break",
+  "title_ids": ["CUSA31615"],
+  "trophies": [
+    {"id": 0, "name": "Bullet Break Clear", "grade": "G", "detail": "Finish the game"},
+    {"id": 1, "name": "Bullet Bandolier", "grade": "S", "detail": "Complete the encyclopedia's Bullet pages"},
+    {"id": 2, "name": "Cartridge Collector", "grade": "S", "detail": "Complete the encyclopedia's Cartridge pages"},
+    {"id": 3, "name": "Singulalady Scouter!", "grade": "S", "detail": "Get every Singulalady", "hidden": true},
+    {"id": 4, "name": "Monochrome Tactics Clear", "grade": "B", "detail": "Beat Monochrome Tactics"},
+    {"id": 5, "name": "Seasons of Love Clear", "grade": "B", "detail": "Beat Seasons of Love"},
+    {"id": 6, "name": "The Aquarhythm Deep Clear", "grade": "B", "detail": "Beat The Aquarhythm Deep"},
+    {"id": 7, "name": "Phoenix Gunner Clear", "grade": "B", "detail": "Beat Phoenix Gunner"},
+    {"id": 8, "name": "Princess Stage! Clear", "grade": "B", "detail": "Beat Princess Stage!", "hidden": true},
+    {"id": 9, "name": "Beastly Brawlers Clear", "grade": "B", "detail": "Beat Beastly Brawlers", "hidden": true},
+    {"id": 10, "name": "Super Scouter", "grade": "B", "detail": "Use Scout 30 times"},
+    {"id": 11, "name": "Buggo Buster", "grade": "B", "detail": "Finish a mission with a Buggo bullet", "hidden": true}
+  ]
+}
