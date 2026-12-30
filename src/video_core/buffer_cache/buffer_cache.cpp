@@ -464,7 +464,7 @@ void BufferCache::StoreGdsToMemory(VAddr dst, u32 gds_offset) {
 void BufferCache::ReturnToCpu(VAddr address, u64 size) {
     auto* memory = Core::Memory::Instance();
     // The other modes track what the CPU reads, and bring it back then.
-    if (size == 0 || size > MaxReturnSize ||
+    if (size == 0 || size > MaxReturnSize || pending_returns >= MaxPendingReturns ||
         EmulatorSettings.GetReadbacksMode() != GpuReadbacksMode::Disabled ||
         !IsRegionGpuModified(address, size) || !memory->IsValidMapping(address, size)) {
         return;
@@ -506,7 +506,9 @@ void BufferCache::ReturnToCpu(VAddr address, u64 size) {
         .pMemoryBarriers = &copied,
     });
 
+    ++pending_returns;
     scheduler.DeferOperation([this, address, size, download, offset, before = std::move(before)] {
+        --pending_returns;
         auto* memory = Core::Memory::Instance();
         if (!memory->IsValidMapping(address, size)) {
             return;

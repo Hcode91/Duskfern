@@ -169,8 +169,11 @@ public:
     /// Return true when a CPU region is modified from the GPU
     [[nodiscard]] bool IsRegionGpuModified(VAddr addr, size_t size);
 
-    /// Largest result handed back by ReturnToCpu.
-    static constexpr u64 MaxReturnSize = 4096;
+    /// Largest result handed back by ReturnToCpu. Unreal Engine puts a few numbers in a buffer of
+    /// 64 KB, the smallest it can allocate.
+    static constexpr u64 MaxReturnSize = 64_KB;
+    /// How many can be on their way at once, so that they never fill the download buffer.
+    static constexpr u32 MaxPendingReturns = 64;
 
     /// Lets the CPU see a small result the GPU was just asked to write, once the GPU is done.
     /// Doesn't wait for it. Games that read results back look for them some frames later.
@@ -245,6 +248,7 @@ private:
     StreamBuffer staging_buffer;
     StreamBuffer stream_buffer;
     StreamBuffer download_buffer;
+    u32 pending_returns{};
     std::map<VAddr, u64> pending_gds_stores; ///< Address to number of its latest store
     u64 next_gds_store{};
     StreamBuffer device_buffer;

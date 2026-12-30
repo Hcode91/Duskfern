@@ -26,7 +26,7 @@ namespace Vulkan {
 
 namespace {
 constexpr u64 CheckBufferSize = 16_MB;
-constexpr u32 MaxChecks = 9;
+constexpr u32 MaxChecks = 4;
 constexpr u32 MaxSteps = 500;
 constexpr auto CheckInterval = std::chrono::seconds(20);
 constexpr u32 Blocks = 4;
