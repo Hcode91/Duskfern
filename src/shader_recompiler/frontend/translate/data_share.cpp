@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <array>
 #include "shader_recompiler/frontend/translate/translate.h"
 #include "shader_recompiler/ir/reg.h"
 #include "shader_recompiler/runtime_info.h"
@@ -305,19 +306,48 @@ void Translator::DS_SWIZZLE_B32(const GcnInst& inst) {
     const IR::U32 src{GetSrc(inst.src[0])};
     const IR::U32 lane_id = ir.LaneId();
     if (offset1 & 0x80) {
-        const IR::U32 id_in_group = ir.BitwiseAnd(lane_id, ir.Imm32(0b11));
-        const IR::U32 base = ir.ShiftLeftLogical(id_in_group, ir.Imm32(1));
-        const IR::U32 index = ir.BitFieldExtract(ir.Imm32(offset0), base, ir.Imm32(2));
-        SetDst(inst.dst[0], ir.QuadShuffle(src, index));
-    } else {
-        const u8 and_mask = (offset0 & 0x1f) | (~u8{0} << 5);
-        const u8 or_mask = (offset0 >> 5) | ((offset1 & 0x3) << 3);
-        const u8 xor_mask = offset1 >> 2;
-        const IR::U32 index = ir.BitwiseXor(
-            ir.BitwiseOr(ir.BitwiseAnd(lane_id, ir.Imm32(and_mask)), ir.Imm32(or_mask)),
-            ir.Imm32(xor_mask));
-        SetDst(inst.dst[0], ir.ReadLane(src, index));
+        // Every thread of a quad can choose another one to read. A broadcast has to name the same
+        // thread for all, so do one for each thread chosen and let every thread pick its own.
+        const IR::U32 id_in_quad = ir.BitwiseAnd(lane_id, ir.Imm32(0b11));
+        std::array<IR::U32, 4> broadcasts{};
+        IR::U32 result{};
+        for (u32 id = 0; id < 4; ++id) {
+            const u32 from = (offset0 >> (id * 2)) & 0b11;
+            if (broadcasts[from].IsEmpty()) {
+                broadcasts[from] = ir.QuadShuffle(src, ir.Imm32(from));
+            }
+            result = id == 0 ? broadcasts[from]
+                             : IR::U32{ir.Select(ir.IEqual(id_in_quad, ir.Imm32(id)),
+                                                 broadcasts[from], result)};
+        }
+        SetDst(inst.dst[0], result);
+        return;
     }
+
+    // Reads the thread ((id & and_mask) | or_mask) ^ xor_mask within each 32 threads.
+    const u32 and_mask = offset0 & 0x1f;
+    const u32 or_mask = (offset0 >> 5) | ((offset1 & 0x3) << 3);
+    const u32 xor_mask = offset1 >> 2;
+    IR::U32 result{src};
+    u32 flipped = 0;
+    for (u32 bit = 1; bit < 32; bit <<= 1) {
+        const bool from_one = ((or_mask & bit) != 0) != ((xor_mask & bit) != 0);
+        if ((and_mask & bit) != 0 && (or_mask & bit) == 0) {
+            // Keeps this bit of the id, or flips it.
+            flipped |= xor_mask & bit;
+            continue;
+        }
+        // This bit of the id is fixed, so the threads that have the other value take theirs from
+        // the thread that only differs in it.
+        const IR::U1 has_one{ir.INotEqual(ir.BitwiseAnd(lane_id, ir.Imm32(bit)), ir.Imm32(0U))};
+        const IR::U32 other{ir.ShuffleXor(result, ir.Imm32(bit))};
+        result = IR::U32{from_one ? ir.Select(has_one, result, other)
+                                  : ir.Select(has_one, other, result)};
+    }
+    if (flipped != 0) {
+        result = ir.ShuffleXor(result, ir.Imm32(flipped));
+    }
+    SetDst(inst.dst[0], result);
 }
 
 void Translator::DS_APPEND(const GcnInst& inst) {
