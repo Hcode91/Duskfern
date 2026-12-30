@@ -62,6 +62,7 @@ import com.hcode91.duskfern.Trophies
 import com.hcode91.duskfern.TrophyGame
 import com.hcode91.duskfern.TrophyNames
 import com.hcode91.duskfern.deviceConsoleLanguage
+import com.hcode91.duskfern.GameSaves
 import com.hcode91.duskfern.R
 import com.hcode91.duskfern.Settings
 import com.hcode91.duskfern.model.GameItem
@@ -355,6 +356,8 @@ private fun Page(
     }
 }
 
+private enum class SaveAction { StartFresh, Restore }
+
 /** Per-game overrides of the core options, plus game actions. */
 @Composable
 private fun GameOptionsPanel(
@@ -369,7 +372,16 @@ private fun GameOptionsPanel(
     // Read so the rows recompose when a value changes.
     val optionsVersion = settings.coreOptionsVersion
     val context = androidx.compose.ui.platform.LocalContext.current
+    val saves = remember { GameSaves(context.filesDir, game.titleId, settings.libraryPaths.first()) }
+    // What to do once the player has confirmed it.
+    var confirming by remember { mutableStateOf<SaveAction?>(null) }
+    val stamp = { java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date()) }
+    val trySaves = { action: () -> String ->
+        message = runCatching(action).getOrElse { context.getString(R.string.saves_failed, it.message ?: it.javaClass.simpleName) }
+    }
     val items = remember(optionsVersion, message) {
+        val hasSaves = saves.hasSaves
+        val backup = saves.latestBackup
         val bundled = com.hcode91.duskfern.ps4.Ps4Runtime.isBundled(context)
         val drivers = com.hcode91.duskfern.GpuDrivers.list(context)
         // null = follow the global driver, "" = system driver.
@@ -453,6 +465,25 @@ private fun GameOptionsPanel(
                 )
             } else null,
             SettingItem(
+                context.getString(R.string.saves_back_up),
+                context.getString(if (hasSaves) R.string.saves_back_up_desc else R.string.saves_none),
+                onConfirm = if (hasSaves) ({
+                    trySaves { context.getString(R.string.saves_backed_up, saves.backUp(stamp()).path) }
+                }) else null,
+            ),
+            if (hasSaves) {
+                SettingItem(
+                    context.getString(R.string.saves_fresh), context.getString(R.string.saves_fresh_desc),
+                    danger = true, onConfirm = { confirming = SaveAction.StartFresh },
+                )
+            } else null,
+            if (backup != null) {
+                SettingItem(
+                    context.getString(R.string.saves_restore), backup.name,
+                    danger = true, onConfirm = { confirming = SaveAction.Restore },
+                )
+            } else null,
+            SettingItem(
                 context.getString(R.string.clear_game_shader_cache), context.getString(R.string.clear_shader_cache_desc),
                 danger = true,
                 onConfirm = { message = onClearShaderCache() },
@@ -462,7 +493,35 @@ private fun GameOptionsPanel(
     }
     if (row >= items.size) row = items.size - 1
 
-    OnNavKey { key ->
+    when (confirming) {
+        SaveAction.StartFresh -> ConfirmDialog(
+            stringResource(R.string.saves_fresh_title, game.titleName),
+            stringResource(R.string.saves_fresh_help),
+            stringResource(R.string.saves_fresh),
+            onConfirm = {
+                confirming = null
+                trySaves { context.getString(R.string.saves_removed, saves.startFresh(stamp()).path) }
+            },
+            onClose = { confirming = null },
+        )
+        SaveAction.Restore -> ConfirmDialog(
+            stringResource(R.string.saves_restore_title, game.titleName),
+            stringResource(R.string.saves_restore_help),
+            stringResource(R.string.saves_restore),
+            onConfirm = {
+                confirming = null
+                trySaves {
+                    val backup = saves.latestBackup ?: throw java.io.IOException("no backup")
+                    saves.restore(backup, stamp())
+                    context.getString(R.string.saves_restored, backup.name)
+                }
+            },
+            onClose = { confirming = null },
+        )
+        null -> Unit
+    }
+
+    OnNavKey(enabled = confirming == null) { key ->
         val item = items.getOrNull(row)
         when (key) {
             NavKey.Up -> row = (row - 1).mod(items.size)

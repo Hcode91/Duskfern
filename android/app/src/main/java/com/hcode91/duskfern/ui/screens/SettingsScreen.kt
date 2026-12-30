@@ -312,9 +312,11 @@ fun SettingsScreen(
 
     if (showTrophyKey) TrophyKeyDialog(onClose = { showTrophyKey = false })
     if (showClearLogs) {
-        ClearLogsDialog(
-            logs,
-            onDelete = {
+        ConfirmDialog(
+            stringResource(R.string.clear_logs_title, logs.files.size),
+            stringResource(R.string.clear_logs_help),
+            stringResource(R.string.delete),
+            onConfirm = {
                 message = context.getString(R.string.logs_cleared, logs.delete())
                 showClearLogs = false
             },
@@ -422,12 +424,12 @@ fun SettingRowView(item: SettingItem, focused: Boolean, onFocus: () -> Unit) {
     }
 }
 
-/** Asks before deleting the saved logs. */
+/** Asks before doing something that removes or replaces files. */
 @Composable
-private fun ClearLogsDialog(logs: LogFiles, onDelete: () -> Unit, onClose: () -> Unit) {
+fun ConfirmDialog(title: String, help: String, action: String, onConfirm: () -> Unit, onClose: () -> Unit) {
     OnNavKey { key ->
         when (key) {
-            NavKey.Confirm -> onDelete()
+            NavKey.Confirm -> onConfirm()
             NavKey.Back -> onClose()
             else -> Unit
         }
@@ -435,9 +437,9 @@ private fun ClearLogsDialog(logs: LogFiles, onDelete: () -> Unit, onClose: () ->
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = Dusk.Surface,
-        title = { Text(stringResource(R.string.clear_logs_title, logs.files.size)) },
-        text = { Text(stringResource(R.string.clear_logs_help), color = Dusk.TextSecondary) },
-        confirmButton = { TextButton(onClick = onDelete) { Text(stringResource(R.string.delete), color = Dusk.Bad) } },
+        title = { Text(title) },
+        text = { Text(help, color = Dusk.TextSecondary) },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(action, color = Dusk.Bad) } },
         dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
     )
 }
