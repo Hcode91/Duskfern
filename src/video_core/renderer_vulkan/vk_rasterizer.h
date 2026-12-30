@@ -138,15 +138,6 @@ private:
     /// CPU, such as Unreal Engine's automatic exposure.
     void ReturnSmallCopy(const Shader::Info& cs);
 
-    /// Now and then, samples every image drawn during one frame and logs what is in it. Shows at
-    /// which step a picture goes wrong.
-    void CheckFrameTargets(bool same_targets_ok);
-    void CheckFrameDraw(const GraphicsPipeline& pipeline);
-    void CheckFrameDispatch(const Shader::Info& cs);
-    void CheckFrameImage(VideoCore::ImageId image_id,
-                         const VideoCore::SubresourceRange& range, const std::string& label);
-    bool IsCheckingFrame();
-
     void ResetBindings() {
         for (auto& image_id : bound_images) {
             texture_cache.GetImage(image_id).binding = {};
@@ -196,25 +187,10 @@ private:
         bool slow;
     };
     std::unordered_map<const Pipeline*, WatchedPipeline> watched_pipelines;
-    std::unordered_set<u64> skipped_dispatches;
     std::chrono::steady_clock::time_point watched_draw_start{};
     using ImageBindingInfo = std::pair<VideoCore::ImageId, VideoCore::TextureCache::ImageDesc>;
     boost::container::small_vector<ImageBindingInfo, Shader::NUM_IMAGES> image_bindings;
     bool fault_process_pending{};
-    struct FrameCheck {
-        bool active;
-        u32 number;
-        s32 last_flip;
-        u32 steps;
-        u32 constants;
-        u64 used;
-        std::chrono::steady_clock::time_point next;
-        std::unique_ptr<VideoCore::Buffer> buffer;
-        std::vector<RenderTargetInfo> targets;
-        std::array<VAddr, AmdGpu::NUM_COLOR_BUFFERS + 1> addresses;
-        std::string label;
-        u32 draws;
-    } frame_check{};
     bool attachment_feedback_loop{};
 };
 

@@ -213,7 +213,6 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
     RENDERER_TRACE;
 
     scheduler.PopPendingOperations();
-    CheckFrameTargets(true);
 
     if (!FilterDraw()) {
         return;
@@ -261,7 +260,6 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
     if (watched) {
         EndWatchedDraw(*pipeline);
     }
-    CheckFrameDraw(*pipeline);
 
     ResetBindings();
     RetireIsolatedReadConstSnapshots();
@@ -370,7 +368,6 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
     RENDERER_TRACE;
 
     scheduler.PopPendingOperations();
-    CheckFrameTargets(true);
 
     if (!FilterDraw()) {
         return;
@@ -444,7 +441,6 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
     if (watched) {
         EndWatchedDraw(*pipeline);
     }
-    CheckFrameDraw(*pipeline);
 
     ResetBindings();
     RetireIsolatedReadConstSnapshots();
@@ -454,7 +450,6 @@ void Rasterizer::DispatchDirect() {
     RENDERER_TRACE;
 
     scheduler.PopPendingOperations();
-    CheckFrameTargets(false);
 
     const auto& cs_program = liverpool->GetCsRegs();
     const ComputePipeline* pipeline = pipeline_cache.GetComputePipeline();
@@ -487,7 +482,6 @@ void Rasterizer::DispatchDirect() {
         EndWatchedDispatch(*pipeline);
     }
     ReturnSmallCopy(pipeline->GetStage(Shader::LogicalStage::Compute));
-    CheckFrameDispatch(pipeline->GetStage(Shader::LogicalStage::Compute));
 
     ResetBindings();
 }
@@ -496,7 +490,6 @@ void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
     RENDERER_TRACE;
 
     scheduler.PopPendingOperations();
-    CheckFrameTargets(false);
 
     const auto& cs_program = liverpool->GetCsRegs();
     const ComputePipeline* pipeline = pipeline_cache.GetComputePipeline();
@@ -527,9 +520,25 @@ void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
         EndWatchedDispatch(*pipeline);
     }
     ReturnSmallCopy(pipeline->GetStage(Shader::LogicalStage::Compute));
-    CheckFrameDispatch(pipeline->GetStage(Shader::LogicalStage::Compute));
 
     ResetBindings();
+}
+
+void Rasterizer::ReturnSmallCopy(const Shader::Info& cs) {
+    if (cs.buffers.size() != 2 || !cs.images.empty()) {
+        return;
+    }
+    const auto& first = cs.buffers[0];
+    const auto& second = cs.buffers[1];
+    if (first.IsSpecial() || second.IsSpecial() || !first.is_formatted || !second.is_formatted ||
+        first.is_written == second.is_written) {
+        return;
+    }
+    const auto sharp = (first.is_written ? first : second).GetSharp(cs);
+    if (sharp.base_address == 0 || sharp.GetSize() > VideoCore::BufferCache::MaxReturnSize) {
+        return;
+    }
+    buffer_cache.ReturnToCpu(sharp.base_address, sharp.GetSize());
 }
 
 u64 Rasterizer::Flush() {
@@ -544,7 +553,6 @@ void Rasterizer::Finish() {
 }
 
 void Rasterizer::OnSubmit() {
-    CheckFrameTargets(false);
     if (fault_process_pending) {
         fault_process_pending = false;
         buffer_cache.ProcessFaultBuffer();
@@ -624,11 +632,6 @@ bool Rasterizer::IsComputeMetaClear(const Pipeline* pipeline) {
             const VAddr address = desc.GetSharp(info).base_address;
             if (!desc.IsSpecial() && desc.is_written && texture_cache.ClearMeta(address)) {
                 // Assume all slices were updates
-                if (skipped_dispatches.insert(info.pgm_hash).second) {
-                    LOG_INFO(Render_Vulkan,
-                             "cs {:#x} skipped as a metadata clear, addr={:#x} size={:#x}",
-                             info.pgm_hash, address, desc.GetSharp(info).GetSize());
-                }
                 return true;
             }
         }

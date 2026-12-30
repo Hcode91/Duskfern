@@ -521,16 +521,7 @@ void BufferCache::ReturnToCpu(VAddr address, u64 size) {
             vmaInvalidateAllocation(instance.GetAllocator(), download_buffer.buffer.allocation,
                                     offset, size);
         }
-        if (!memory->TryWriteBacking(std::bit_cast<void*>(address), download, size)) {
-            return;
-        }
-        if (static u32 logs = 0; size >= 16 && logs < 60) {
-            ++logs;
-            std::array<float, 4> value;
-            std::memcpy(value.data(), download, sizeof(value));
-            LOG_INFO(Render_Vulkan, "returned {:#x} bytes to {:#x}: {} {} {} {}", size, address,
-                     value[0], value[1], value[2], value[3]);
-        }
+        memory->TryWriteBacking(std::bit_cast<void*>(address), download, size);
     });
 }
 

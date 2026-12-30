@@ -1180,8 +1180,6 @@ set(VIDEO_CORE src/video_core/amdgpu/cb_db_extent.h
                src/video_core/renderer_vulkan/vk_instance.cpp
                src/video_core/renderer_vulkan/vk_instance.h
                src/video_core/renderer_vulkan/vk_master_semaphore.cpp
-               src/video_core/renderer_vulkan/vk_frame_check.cpp
-               src/video_core/renderer_vulkan/vk_frame_check.h
                src/video_core/renderer_vulkan/vk_recent_shaders.cpp
                src/video_core/renderer_vulkan/vk_recent_shaders.h
                src/video_core/renderer_vulkan/vk_master_semaphore.h
