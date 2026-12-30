@@ -116,7 +116,8 @@ fun HomeScreen(
         resumed++
         onPauseOrDispose { }
     }
-    val playedGames by produceState<List<TrophyGame>?>(null, resumed, settings.coreOptionsVersion) {
+    var trophyNamesSaved by remember { mutableIntStateOf(0) }
+    val playedGames by produceState<List<TrophyGame>?>(null, resumed, settings.coreOptionsVersion, trophyNamesSaved) {
         val language = settings.coreOption(CoreOption.Language)
             .let { if (it == AUTO_LANGUAGE) deviceConsoleLanguage() else it }.toInt()
         value = withContext(Dispatchers.IO) { Trophies(context.filesDir, TrophyNames.of(context)).games(language) }
@@ -124,6 +125,7 @@ fun HomeScreen(
     var trophySelected by remember { mutableIntStateOf(0) }
     var trophiesOf by remember { mutableStateOf<String?>(null) }
     val openTrophies = playedGames?.firstOrNull { it.titleId == trophiesOf }
+    var addingNames by remember { mutableStateOf(false) }
 
     // The home row starts with the games played last; the library is by name.
     val recent = remember(games.toList(), playedGames) {
@@ -319,7 +321,18 @@ fun HomeScreen(
 
         openTrophies?.let { game ->
             val hasKey = remember(game) { Trophies(context.filesDir).hasKey }
-            TrophyListScreen(game, hasKey, onClose = { trophiesOf = null })
+            TrophyListScreen(
+                game, hasKey, onAddNames = { addingNames = true }, onClose = { trophiesOf = null }, active = !addingNames,
+            )
+            // One set at a time; the ones without names come first.
+            val set = game.sets.filter { it.needsList }.maxByOrNull { it.unnamed }
+            if (addingNames && set != null) {
+                TrophyNamesScreen(
+                    game, set, java.io.File(settings.libraryPath),
+                    onSaved = { addingNames = false; trophyNamesSaved++ },
+                    onClose = { addingNames = false },
+                )
+            }
         }
 
         AnimatedVisibility(visible = showSettings, enter = fadeIn(), exit = fadeOut()) {

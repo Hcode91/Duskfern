@@ -9,18 +9,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.w3c.dom.Element
 
-enum class TrophyGrade {
-    Platinum, Gold, Silver, Bronze, Unknown;
+enum class TrophyGrade(val letter: String) {
+    Platinum("P"), Gold("G"), Silver("S"), Bronze("B"), Unknown("");
 
     companion object {
         /** From the letter the PS4 uses. */
-        fun of(letter: String) = when (letter) {
-            "P" -> Platinum
-            "G" -> Gold
-            "S" -> Silver
-            "B" -> Bronze
-            else -> Unknown
-        }
+        fun of(letter: String) = entries.firstOrNull { it.letter == letter } ?: Unknown
     }
 }
 
@@ -43,6 +37,8 @@ data class TrophySet(
     val trophies: List<Trophy>,
     /** Names and grades are missing: they are encrypted in the game and no list has them. */
     val unnamed: Boolean,
+    /** Names can't be read from the game itself, so they come from a list if there is one. */
+    val needsList: Boolean,
 )
 
 /** A game that has been started in the app, for the Trophies tab. */
@@ -125,6 +121,7 @@ class Trophies(filesDir: File, private val names: TrophyNames = TrophyNames.None
             npId = npId,
             iconPath = File(icons, "ICON0.PNG").takeIf { it.isFile }?.path,
             unnamed = picturesOnly && listed == null,
+            needsList = picturesOnly,
             trophies = nodes.map { node ->
                 val entry = listed?.get(node.id)
                 Trophy(

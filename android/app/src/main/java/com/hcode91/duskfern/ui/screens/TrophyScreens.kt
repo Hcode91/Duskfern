@@ -163,19 +163,21 @@ private fun Progress(game: TrophyGame) {
     }
 }
 
-/** Every trophy of one game, earned and locked. */
+/** Every trophy of one game, earned and locked. [active] is false while another screen is on top. */
 @Composable
-fun TrophyListScreen(game: TrophyGame, hasKey: Boolean, onClose: () -> Unit) {
+fun TrophyListScreen(game: TrophyGame, hasKey: Boolean, onAddNames: () -> Unit, onClose: () -> Unit, active: Boolean = true) {
+    val needsList = game.sets.any { it.needsList }
     val trophies = remember(game) { game.sets.flatMap { it.trophies } }
     var focused by remember(game.titleId) { mutableIntStateOf(0) }
     val grid = rememberLazyGridState()
-    OnNavKey { key ->
+    OnNavKey(enabled = active) { key ->
         val last = (trophies.size - 1).coerceAtLeast(0)
         when (key) {
             NavKey.Left -> focused = (focused - 1).coerceAtLeast(0)
             NavKey.Right -> focused = (focused + 1).coerceAtMost(last)
             NavKey.Up -> focused = (focused - TrophyColumns).coerceAtLeast(0)
             NavKey.Down -> focused = (focused + TrophyColumns).coerceAtMost(last)
+            NavKey.Secondary -> if (needsList) onAddNames()
             NavKey.Back, NavKey.Menu -> onClose()
             else -> Unit
         }
@@ -188,7 +190,14 @@ fun TrophyListScreen(game: TrophyGame, hasKey: Boolean, onClose: () -> Unit) {
             .padding(horizontal = 34.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.offset(x = (-14).dp)) { ScreenHeader(game.title, onBack = onClose) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).offset(x = (-14).dp)) { ScreenHeader(game.title, onBack = onClose) }
+            if (needsList) {
+                TextButton(onClick = onAddNames) {
+                    Text("Ⓨ  " + stringResource(if (game.sets.any { it.unnamed }) R.string.trophy_names_add else R.string.trophy_names_change))
+                }
+            }
+        }
         if (game.total > 0) Progress(game)
         if (game.sets.any { it.unnamed }) {
             Text(
@@ -257,6 +266,27 @@ private fun TrophyRow(trophy: Trophy, focused: Boolean, onClick: () -> Unit) {
                 Icons.Outlined.EmojiEvents, null, Modifier.size(24.dp),
                 tint = trophy.grade.color().copy(alpha = if (earnedAt != null) 1f else 0.45f),
             )
+        }
+    }
+}
+
+/** A trophy with its picture, name and grade, whether it was earned or not. */
+@Composable
+fun TrophyNameRow(trophy: Trophy) {
+    Row(
+        Modifier.fillMaxWidth().background(Dusk.Surface, RoundedCornerShape(12.dp)).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Picture(trophy.iconPath, 56.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(trophy.displayName(), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                trophy.detail, style = MaterialTheme.typography.bodySmall, color = Dusk.TextSecondary,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (trophy.grade != TrophyGrade.Unknown) {
+            Icon(Icons.Outlined.EmojiEvents, null, Modifier.size(24.dp), tint = trophy.grade.color())
         }
     }
 }

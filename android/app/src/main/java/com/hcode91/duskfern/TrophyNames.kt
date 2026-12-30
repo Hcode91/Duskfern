@@ -5,6 +5,8 @@ package com.hcode91.duskfern
 
 import android.content.Context
 import java.io.File
+import java.io.IOException
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -41,6 +43,28 @@ class TrophyNames(private val readLists: () -> List<String>) {
                 context.assets.open("$FOLDER/$name").bufferedReader().use { it.readText() }
             }
             own + shipped
+        }
+
+        /**
+         * Saves [entries] as the player's list for a game, in the trophy_names folder of [library].
+         * A list saved before is kept beside it, with .old at the end of its name.
+         */
+        fun save(library: File, titleId: String, title: String, npId: String, entries: Map<Int, Entry>) {
+            val folder = File(library, FOLDER)
+            if (!folder.isDirectory && !folder.mkdirs()) throw IOException("${folder.path} can't be created")
+            val json = JSONObject()
+                .put("title", title)
+                .put("title_ids", JSONArray(listOf(titleId)))
+                .put("trophies", JSONArray(entries.toSortedMap().map { (id, entry) ->
+                    JSONObject().put("id", id).put("name", entry.name).put("grade", entry.grade.letter)
+                        .put("detail", entry.detail).put("hidden", entry.hidden)
+                }))
+            // "+" sorts before letters and digits: a list from the app wins over one added by hand.
+            val file = File(folder, "+${titleId}_$npId.json".replace(Regex("[^+A-Za-z0-9._-]"), "_"))
+            val temp = File(file.path + ".tmp")
+            temp.writeText(json.toString(2))
+            if (file.exists()) file.renameTo(File(file.path + ".old"))
+            if (!temp.renameTo(file)) throw IOException("${file.path} can't be written")
         }
 
         private const val FOLDER = "trophy_names"

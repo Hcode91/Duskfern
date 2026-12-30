@@ -349,7 +349,7 @@ private fun ImageTile(image: GameImage, changed: Boolean, picture: ImageBitmap?,
     }
 }
 
-/** What can be done with one picture. */
+/** Something an editor can do. */
 class EditorAction(val label: String, val primary: Boolean = false, val danger: Boolean = false, val onClick: () -> Unit)
 
 @Composable
@@ -486,20 +486,26 @@ fun ImageEditorView(
                 val help = message ?: if (chosen != null) stringResource(R.string.image_mods_crop_help) else null
                 help?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = if (message != null) Dusk.Light else Dusk.TextSecondary) }
                 Spacer(Modifier.size(4.dp))
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    itemsIndexed(actions) { i, action ->
-                        Text(
-                            action.label,
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                .background(if (action.primary) Dusk.Light else Dusk.SurfaceHigh)
-                                .border(2.dp, if (i == row) Dusk.TextPrimary.copy(alpha = 0.7f) else Color.Transparent, RoundedCornerShape(10.dp))
-                                .clickable { row = i; action.onClick() }.padding(horizontal = 16.dp, vertical = 12.dp),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = when { action.primary -> Dusk.OnLight; action.danger -> Dusk.Bad; else -> Dusk.TextPrimary },
-                        )
-                    }
-                }
+                EditorActions(actions, row) { row = it }
             }
+        }
+    }
+}
+
+/** The buttons of an editor, one below the other. */
+@Composable
+fun EditorActions(actions: List<EditorAction>, focused: Int, onFocus: (Int) -> Unit) {
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        itemsIndexed(actions) { i, action ->
+            Text(
+                action.label,
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .background(if (action.primary) Dusk.Light else Dusk.SurfaceHigh)
+                    .border(2.dp, if (i == focused) Dusk.TextPrimary.copy(alpha = 0.7f) else Color.Transparent, RoundedCornerShape(10.dp))
+                    .clickable { onFocus(i); action.onClick() }.padding(horizontal = 16.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.titleSmall,
+                color = when { action.primary -> Dusk.OnLight; action.danger -> Dusk.Bad; else -> Dusk.TextPrimary },
+            )
         }
     }
 }
