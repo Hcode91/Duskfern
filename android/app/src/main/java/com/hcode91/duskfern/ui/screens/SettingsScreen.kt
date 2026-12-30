@@ -29,9 +29,11 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -48,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.hcode91.duskfern.ButtonLayout
 import androidx.compose.ui.res.stringResource
 import com.hcode91.duskfern.GpuDrivers
+import com.hcode91.duskfern.LogFiles
 import com.hcode91.duskfern.R
 import com.hcode91.duskfern.CoreOption
 import com.hcode91.duskfern.Settings
@@ -113,6 +116,9 @@ fun SettingsScreen(
     var message by remember { mutableStateOf<String?>(null) }
     var showDrivers by remember { mutableStateOf(false) }
     var showTrophyKey by remember { mutableStateOf(false) }
+    var showClearLogs by remember { mutableStateOf(false) }
+    // Looked up again after a message, as saving or clearing logs shows one.
+    val logs = remember(message, settings.libraryPaths) { LogFiles(settings.libraryPaths) }
     // Read so the option rows recompose when a value changes.
     val optionsVersion = settings.coreOptionsVersion
 
@@ -127,6 +133,7 @@ fun SettingsScreen(
 
     val categories = remember(
         optionsVersion, settings.libraryPaths, message, driverMessage, settings.showStats, settings.menuSounds, showTrophyKey,
+        logs,
     ) {
         listOf(
             SettingsCategory(context.getString(R.string.category_graphics), Icons.Outlined.Image) {
@@ -240,6 +247,16 @@ fun SettingsScreen(
                                 ?: context.getString(R.string.log_save_failed)
                         },
                     ),
+                    SettingItem(
+                        context.getString(R.string.clear_logs),
+                        if (logs.files.isEmpty()) context.getString(R.string.logs_none)
+                        else context.getString(
+                            R.string.logs_size, logs.files.size,
+                            android.text.format.Formatter.formatShortFileSize(context, logs.bytes),
+                        ),
+                        danger = true,
+                        onConfirm = if (logs.files.isEmpty()) null else ({ showClearLogs = true }),
+                    ),
                 ) + listOfNotNull(message?.let { SettingItem(it) })
             },
             SettingsCategory(context.getString(R.string.category_about), Icons.Outlined.Info) {
@@ -269,7 +286,7 @@ fun SettingsScreen(
     val items = categories[category].items()
     if (row >= items.size) row = (items.size - 1).coerceAtLeast(0)
 
-    OnNavKey(enabled = !showDrivers && !showTrophyKey) { key ->
+    OnNavKey(enabled = !showDrivers && !showTrophyKey && !showClearLogs) { key ->
         if (!inContent) {
             when (key) {
                 NavKey.Up -> { category = (category - 1).mod(categories.size); row = 0 }
@@ -294,6 +311,16 @@ fun SettingsScreen(
     }
 
     if (showTrophyKey) TrophyKeyDialog(onClose = { showTrophyKey = false })
+    if (showClearLogs) {
+        ClearLogsDialog(
+            logs,
+            onDelete = {
+                message = context.getString(R.string.logs_cleared, logs.delete())
+                showClearLogs = false
+            },
+            onClose = { showClearLogs = false },
+        )
+    }
     if (showDrivers) {
         DriverDownloadScreen(settings, onClose = { showDrivers = false })
         return
@@ -393,4 +420,24 @@ fun SettingRowView(item: SettingItem, focused: Boolean, onFocus: () -> Unit) {
             }
         }
     }
+}
+
+/** Asks before deleting the saved logs. */
+@Composable
+private fun ClearLogsDialog(logs: LogFiles, onDelete: () -> Unit, onClose: () -> Unit) {
+    OnNavKey { key ->
+        when (key) {
+            NavKey.Confirm -> onDelete()
+            NavKey.Back -> onClose()
+            else -> Unit
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = Dusk.Surface,
+        title = { Text(stringResource(R.string.clear_logs_title, logs.files.size)) },
+        text = { Text(stringResource(R.string.clear_logs_help), color = Dusk.TextSecondary) },
+        confirmButton = { TextButton(onClick = onDelete) { Text(stringResource(R.string.delete), color = Dusk.Bad) } },
+        dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
+    )
 }

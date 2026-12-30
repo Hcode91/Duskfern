@@ -73,6 +73,13 @@
     <string name="save_log_desc">En la carpeta logs de tu carpeta principal</string>
     <string name="log_saved_in">Log guardado en %1$s</string>
     <string name="log_saved_in_multiline">Log guardado en:\n%1$s</string>
+    <string name="clear_logs">Borrar logs</string>
+    <string name="logs_none">No hay logs guardados</string>
+    <string name="logs_size">Logs guardados: %1$d, ocupan %2$s</string>
+    <string name="logs_cleared">Logs borrados: %1$d</string>
+    <string name="clear_logs_title">¿Borrar todos los logs guardados (%1$d)?</string>
+    <string name="clear_logs_help">Solo se borran los logs. Los juegos, partidas y trofeos se quedan.</string>
+    <string name="delete">Borrar</string>
     <string name="log_save_failed">No se pudo guardar el log</string>
     <string name="license">Licencia</string>
     <string name="license_desc">Software libre bajo GPL v2. La app se basa en PocketOberon y CapyPS5; el núcleo PS4 es shadPS4, con el trabajo ARM64 de Bachata S4 y FEX (MIT). Incluye también el servidor X de Bachata y Vortek (LGPL-2.1) y libadrenotools (BSD-2). No contiene software ni claves de Sony.</string>
