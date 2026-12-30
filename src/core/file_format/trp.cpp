@@ -160,6 +160,37 @@ bool TRP::Extract(const std::filesystem::path& trophyPath, std::string npCommId,
     return true;
 }
 
+/// TROP000.PNG, TROP001.PNG, ... are the trophies; ICON0.PNG and GR001.PNG are not.
+static int PictureId(std::string_view name) {
+    if (name.size() != 11 || !name.starts_with("TROP") || !name.ends_with(".PNG") ||
+        !std::all_of(name.begin() + 4, name.begin() + 7,
+                     [](unsigned char c) { return std::isdigit(c) != 0; })) {
+        return -1;
+    }
+    return std::stoi(std::string(name.substr(4, 3)));
+}
+
+std::vector<int> TRP::TrophyIds(const std::filesystem::path& trophyPath) {
+    std::vector<int> ids;
+    Common::FS::IOFile file(trophyPath, Common::FS::FileAccessMode::Read);
+    TrpHeader header;
+    if (!file.IsOpen() || !file.Read(header) || header.magic != TRP_MAGIC) {
+        return ids;
+    }
+    for (u32 i = 0; i < header.entry_num; i++) {
+        TrpEntry entry;
+        if (!file.Seek(sizeof(TrpHeader) + s64(i) * header.entry_size) || !file.Read(entry)) {
+            break;
+        }
+        const std::string_view name(entry.entry_name,
+                                    std::find(entry.entry_name, std::end(entry.entry_name), '\0'));
+        if (const int id = PictureId(name); id >= 0) {
+            ids.push_back(id);
+        }
+    }
+    return ids;
+}
+
 bool TRP::ExtractIconsOnly(const std::filesystem::path& trophyPath,
                            const std::filesystem::path& outputPath) {
     Common::FS::IOFile file(trophyPath, Common::FS::FileAccessMode::Read);
@@ -191,11 +222,8 @@ bool TRP::ExtractIconsOnly(const std::filesystem::path& trophyPath,
             !ProcessPngEntry(file, entry, outputPath, name)) {
             return false;
         }
-        // TROP000.PNG, TROP001.PNG, ... are the trophies; ICON0.PNG and GR001.PNG are not.
-        if (name.size() == 11 && name.starts_with("TROP") && name.ends_with(".PNG") &&
-            std::all_of(name.begin() + 4, name.begin() + 7,
-                        [](unsigned char c) { return std::isdigit(c) != 0; })) {
-            ids.push_back(std::stoi(name.substr(4, 3)));
+        if (const int id = PictureId(name); id >= 0) {
+            ids.push_back(id);
         }
     }
     std::ranges::sort(ids);

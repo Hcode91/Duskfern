@@ -42,6 +42,8 @@ public:
     /// encrypted names and grades.
     bool ExtractIconsOnly(const std::filesystem::path& trophyPath,
                           const std::filesystem::path& outputPath);
+    /// The IDs of the trophies in a file, which its pictures are named after.
+    static std::vector<int> TrophyIds(const std::filesystem::path& trophyPath);
 
 private:
     bool ProcessPngEntry(Common::FS::IOFile& file, const TrpEntry& entry,
