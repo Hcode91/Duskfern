@@ -14,7 +14,10 @@
 
 #include <algorithm>
 #include <array>
+#include <mutex>
 #include <optional>
+#include <string>
+#include <utility>
 
 namespace Libraries::Pad {
 
@@ -476,6 +479,49 @@ int ProcessStates(OrbisPadData* pData, const Input::State* states, s32 num) {
     return num;
 }
 
+static constexpr std::array<std::pair<OrbisPadButtonDataOffset, const char*>, 16> ButtonNames{{
+    {OrbisPadButtonDataOffset::Cross, "Cross"},
+    {OrbisPadButtonDataOffset::Circle, "Circle"},
+    {OrbisPadButtonDataOffset::Square, "Square"},
+    {OrbisPadButtonDataOffset::Triangle, "Triangle"},
+    {OrbisPadButtonDataOffset::Up, "Up"},
+    {OrbisPadButtonDataOffset::Down, "Down"},
+    {OrbisPadButtonDataOffset::Left, "Left"},
+    {OrbisPadButtonDataOffset::Right, "Right"},
+    {OrbisPadButtonDataOffset::L1, "L1"},
+    {OrbisPadButtonDataOffset::R1, "R1"},
+    {OrbisPadButtonDataOffset::L2, "L2"},
+    {OrbisPadButtonDataOffset::R2, "R2"},
+    {OrbisPadButtonDataOffset::L3, "L3"},
+    {OrbisPadButtonDataOffset::R3, "R3"},
+    {OrbisPadButtonDataOffset::Options, "Options"},
+    {OrbisPadButtonDataOffset::TouchPad, "TouchPad"},
+}};
+
+// Notes the buttons that the game gets to see, so that a log tells whether a press reached it.
+static void LogButtonChanges(const Input::State* states, int count) {
+    static std::mutex mutex;
+    static u32 last{};
+    static int logged{};
+    std::scoped_lock lock{mutex};
+    for (int i = 0; i < count && logged < 400; ++i) {
+        const u32 buttons = static_cast<u32>(states[i].buttonsState);
+        if (buttons == last) {
+            continue;
+        }
+        last = buttons;
+        ++logged;
+        std::string names;
+        for (const auto& [button, name] : ButtonNames) {
+            if ((buttons & static_cast<u32>(button)) != 0) {
+                names += names.empty() ? "" : "+";
+                names += name;
+            }
+        }
+        LOG_INFO(Lib_Pad, "The game read buttons: {}", names.empty() ? "none" : names);
+    }
+}
+
 int PS4_SYSV_ABI scePadRead(s32 handle, OrbisPadData* pData, s32 num) {
     LOG_TRACE(Lib_Pad, "called");
     handle = EnsurePadHandle(handle);
@@ -489,6 +535,7 @@ int PS4_SYSV_ABI scePadRead(s32 handle, OrbisPadData* pData, s32 num) {
     auto& controller = *it->second;
     std::array<Input::State, ORBIS_PAD_MAX_DATA_NUM> states;
     const int ret_num = controller.ReadStates(states.data(), num);
+    LogButtonChanges(states.data(), ret_num);
     return ProcessStates(pData, states.data(), ret_num);
 }
 
