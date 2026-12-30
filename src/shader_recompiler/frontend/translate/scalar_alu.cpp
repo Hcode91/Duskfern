@@ -84,6 +84,8 @@ void Translator::EmitScalarAlu(const GcnInst& inst) {
             return S_ASHR_I64(inst);
         case Opcode::S_BFM_B32:
             return S_BFM_B32(inst);
+        case Opcode::S_BFM_B64:
+            return S_BFM_B64(inst);
         case Opcode::S_MUL_I32:
             return S_MUL_I32(inst);
         case Opcode::S_BFE_I32:
@@ -430,6 +432,18 @@ void Translator::S_BFM_B32(const GcnInst& inst) {
     SetDst(inst.dst[0], ir.ShiftLeftLogical(mask, src1));
 }
 
+void Translator::S_BFM_B64(const GcnInst& inst) {
+    const IR::U32 src0{ir.BitwiseAnd(GetSrc(inst.src[0]), ir.Imm32(0x3F))};
+    const IR::U32 src1{ir.BitwiseAnd(GetSrc(inst.src[1]), ir.Imm32(0x3F))};
+    if (src0.IsImmediate() && src1.IsImmediate()) {
+        SetDst64(inst.dst[0], ir.Imm64(((u64{1} << src0.U32()) - 1) << src1.U32()));
+        return;
+    }
+    // As upstream shadPS4 #5724.
+    const IR::U64 mask{ir.ISub(ir.ShiftLeftLogical(ir.Imm64(u64(1)), src0), ir.Imm64(u64(1)))};
+    SetDst64(inst.dst[0], ir.ShiftLeftLogical(mask, src1));
+}
+
 void Translator::S_MUL_I32(const GcnInst& inst) {
     SetDst(inst.dst[0], ir.IMul(GetSrc(inst.src[0]), GetSrc(inst.src[1])));
 }
@@ -524,6 +538,9 @@ void Translator::S_MOV_B64(const GcnInst& inst) {
                         ir.GetScalarReg(IR::ScalarReg(inst.src[0].code)));
         ir.SetScalarReg(IR::ScalarReg(inst.dst[0].code + 1),
                         ir.GetScalarReg(IR::ScalarReg(inst.src[0].code + 1)));
+        // Not SetDst1, which could replace the number just copied.
+        ir.SetThreadBitScalarReg(IR::ScalarReg(inst.dst[0].code), GetSrc1(inst.src[0]));
+        return;
     }
     SetDst1(inst.dst[0], GetSrc1(inst.src[0]));
 }

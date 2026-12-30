@@ -12,6 +12,8 @@ void Translator::EmitVectorAlu(const GcnInst& inst) {
         // VOP2
     case Opcode::V_CNDMASK_B32:
         return V_CNDMASK_B32(inst);
+    case Opcode::WAVE_INCLUSIVE_ADD_U32:
+        return WAVE_INCLUSIVE_ADD_U32(inst);
     case Opcode::V_READLANE_B32:
         return V_READLANE_B32(inst);
     case Opcode::V_WRITELANE_B32:
@@ -734,10 +736,45 @@ void Translator::V_MBCNT_U32_B32(bool is_low, const GcnInst& inst) {
         // used combined with above for append buffer indexing.
         if (inst.src[0].field == OperandField::ExecLo || inst.src[0].field == OperandField::VccLo ||
             inst.src[0].field == OperandField::ScalarGPR) {
-            return SetDst(inst.dst[0], GetSrc(inst.src[1]));
+            const IR::U32 addend{GetSrc(inst.src[1])};
+            if (exact_waves) {
+                // Counts both halves of the mask, so the high half's instruction adds nothing.
+                return SetDst(inst.dst[0],
+                              ir.IAdd(addend, CountLanesBelow(GetSrc1(inst.src[0]))));
+            }
+            return SetDst(inst.dst[0], addend);
         }
         UNREACHABLE();
     }
+}
+
+IR::U32 Translator::CountLanesBelow(const IR::U1& bit) {
+    const IR::U32 lane{ir.LaneId()};
+    const IR::U1 in_low_half{ir.ILessThan(lane, ir.Imm32(32U), false)};
+    const IR::U32 below{ir.ISub(
+        ir.ShiftLeftLogical(ir.Imm32(1U), ir.BitwiseAnd(lane, ir.Imm32(31U))), ir.Imm32(1U))};
+    const IR::U32 below_lo{ir.Select(in_low_half, below, ir.Imm32(~0U))};
+    const IR::U32 below_hi{ir.Select(in_low_half, ir.Imm32(0U), below)};
+    const IR::Value ballot = ir.Ballot(bit);
+    const IR::U32 lo{ir.CompositeExtract(ballot, 0)};
+    const IR::U32 hi{ir.CompositeExtract(ballot, 1)};
+    return ir.IAdd(ir.BitCount(ir.BitwiseAnd(lo, below_lo)),
+                   ir.BitCount(ir.BitwiseAnd(hi, below_hi)));
+}
+
+void Translator::WAVE_INCLUSIVE_ADD_U32(const GcnInst& inst) {
+    // Each bit of the value is worth its weight times the number of lanes below that have it.
+    // Ballots leave out lanes that are not running, unlike reading another lane's value.
+    const IR::U32 value{GetSrc(inst.src[1])};
+    const IR::U1 exec{ir.GetExec()};
+    IR::U32 total{value};
+    for (u32 i = 0; i < 32; ++i) {
+        const IR::U1 bit{
+            ir.INotEqual(ir.BitwiseAnd(value, ir.Imm32(1U << i)), ir.Imm32(0U))};
+        const IR::U32 count{CountLanesBelow(ir.LogicalAnd(exec, bit))};
+        total = ir.IAdd(total, ir.ShiftLeftLogical(count, ir.Imm32(i)));
+    }
+    SetDst(inst.dst[0], total);
 }
 
 void Translator::V_ADD_I32(const GcnInst& inst) {

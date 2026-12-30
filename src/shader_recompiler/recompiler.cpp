@@ -4,6 +4,8 @@
 #include "shader_recompiler/frontend/control_flow_graph.h"
 #include "shader_recompiler/frontend/decode.h"
 #include "shader_recompiler/frontend/structured_control_flow.h"
+#include "shader_recompiler/frontend/translate/translate.h"
+#include "shader_recompiler/frontend/wave_ops.h"
 #include "shader_recompiler/ir/passes/ir_passes.h"
 #include "shader_recompiler/ir/post_order.h"
 #include "shader_recompiler/profile.h"
@@ -45,6 +47,8 @@ IR::Program TranslateProgram(const std::span<const u32>& code, Pools& pools, Inf
     while (!slice.atEnd()) {
         program.ins_list.emplace_back(decoder.decodeInstruction(slice));
     }
+
+    Gcn::exact_waves = info.stage == Stage::Compute && Gcn::PrepareWaveOps(program.ins_list);
 
     // Clear any previous pooled data.
     pools.ReleaseContents();

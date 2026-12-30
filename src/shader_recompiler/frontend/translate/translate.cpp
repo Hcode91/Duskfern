@@ -949,6 +949,13 @@ void Translator::SetDst1(const InstOperand& operand, const IR::U1& value) {
         break;
     case OperandField::ScalarGPR:
         ir.SetThreadBitScalarReg(IR::ScalarReg(operand.code), value);
+        if (exact_waves) {
+            // The shader may count the threads in it later.
+            const IR::Value ballot = ir.Ballot(value);
+            ir.SetScalarReg(IR::ScalarReg(operand.code), IR::U32{ir.CompositeExtract(ballot, 0)});
+            ir.SetScalarReg(IR::ScalarReg(operand.code + 1),
+                            IR::U32{ir.CompositeExtract(ballot, 1)});
+        }
         break;
     case OperandField::ExecLo:
         ir.SetExec(value);

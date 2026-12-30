@@ -2369,6 +2369,9 @@ enum class Opcode : u32 {
     V_MAD_MIX_F32 = 32 + (u32)OpcodeMap::OP_MAP_VOP3P,
     V_MAD_MIXLO_F16 = 33 + (u32)OpcodeMap::OP_MAP_VOP3P,
     V_MAD_MIXHI_F16 = 34 + (u32)OpcodeMap::OP_MAP_VOP3P,
+
+    // Not an instruction of the console, see wave_ops.h.
+    WAVE_INCLUSIVE_ADD_U32 = 0xFFFF0000,
 };
 
 enum class EncodingMask : u32 {

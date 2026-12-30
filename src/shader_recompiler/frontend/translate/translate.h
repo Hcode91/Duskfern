@@ -20,6 +20,10 @@ namespace Shader::Gcn {
 // Set when the shader being translated on this thread used half of EXEC as a number.
 inline thread_local bool reads_exec_half{};
 
+// Whether the shader being translated on this thread does arithmetic on its thread masks, see
+// PrepareWaveOps.
+inline thread_local bool exact_waves{};
+
 enum class ConditionOp : u32 {
     F,
     EQ,
@@ -108,6 +112,7 @@ public:
     void S_ASHR_I32(const GcnInst& inst);
     void S_ASHR_I64(const GcnInst& inst);
     void S_BFM_B32(const GcnInst& inst);
+    void S_BFM_B64(const GcnInst& inst);
     void S_MUL_I32(const GcnInst& inst);
     void S_BFE(const GcnInst& inst, bool is_signed);
     void S_BFE_I32(const GcnInst& inst);
@@ -198,6 +203,8 @@ public:
     // VOP1
     void V_MOV(const GcnInst& inst);
     void V_READFIRSTLANE_B32(const GcnInst& inst);
+    void WAVE_INCLUSIVE_ADD_U32(const GcnInst& inst);
+    IR::U32 CountLanesBelow(const IR::U1& bit);
     void V_CVT_I32_F64(const GcnInst& inst);
     void V_CVT_F64_I32(const GcnInst& inst);
     void V_CVT_F64_U32(const GcnInst& inst);
