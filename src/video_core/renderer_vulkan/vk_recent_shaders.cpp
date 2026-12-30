@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <deque>
 #include <mutex>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -23,6 +25,10 @@ constexpr std::size_t WordsPerLine = 24;
 std::mutex mutex;
 std::deque<std::pair<std::string, std::vector<u32>>> recent;
 bool logged{};
+std::unordered_map<u64, std::pair<std::string, std::vector<u32>>> all_shaders;
+std::unordered_set<u64> logged_shaders;
+std::size_t logged_shader_words{};
+constexpr std::size_t MaxLoggedShaderWords = 200000;
 
 // More than a frame of a busy scene.
 constexpr std::size_t MaxWork = 4096;
@@ -32,8 +38,9 @@ u64 work_count{};
 std::function<u64()> work_finished_tick;
 } // namespace
 
-void RememberShader(std::string name, std::span<const u32> code) {
+void RememberShader(std::string name, u64 hash, std::span<const u32> code) {
     std::scoped_lock lk{mutex};
+    all_shaders.try_emplace(hash, name, std::vector<u32>{code.begin(), code.end()});
     recent.emplace_back(std::move(name), std::vector<u32>{code.begin(), code.end()});
     if (recent.size() > MaxShaders) {
         recent.pop_front();
@@ -85,6 +92,21 @@ static void PrintShader(const std::string& name, const std::vector<u32>& code) {
         std::fprintf(stderr, "DUSKFERN_SHADER %s\n", line.c_str());
     }
     std::fprintf(stderr, "DUSKFERN_SHADER end %s\n", name.c_str());
+}
+
+void LogShaderOnce(u64 hash) {
+    std::scoped_lock lk{mutex};
+    const auto it = all_shaders.find(hash);
+    if (it == all_shaders.end() || logged_shaders.contains(hash)) {
+        return;
+    }
+    const auto& [name, code] = it->second;
+    if (logged_shader_words + code.size() > MaxLoggedShaderWords) {
+        return;
+    }
+    logged_shaders.insert(hash);
+    logged_shader_words += code.size();
+    PrintShader(name, code);
 }
 
 void LogLastShader() {

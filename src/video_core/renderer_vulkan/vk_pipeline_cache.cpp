@@ -644,7 +644,7 @@ vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::Runtim
     LOG_INFO(Render_Vulkan, "Compiling {} shader {:#x} {}", info.stage, info.pgm_hash,
              perm_idx != 0 ? "(permutation)" : "");
     DumpShader(code, info.pgm_hash, info.stage, perm_idx, "bin");
-    RememberShader(GetShaderName(info.stage, info.pgm_hash, perm_idx), code);
+    RememberShader(GetShaderName(info.stage, info.pgm_hash, perm_idx), info.pgm_hash, code);
 
     Shader::Gcn::reads_exec_half = false;
     auto spv = [&] {

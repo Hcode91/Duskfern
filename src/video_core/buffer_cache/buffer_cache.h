@@ -169,6 +169,13 @@ public:
     /// Return true when a CPU region is modified from the GPU
     [[nodiscard]] bool IsRegionGpuModified(VAddr addr, size_t size);
 
+    /// Largest result handed back by ReturnToCpu.
+    static constexpr u64 MaxReturnSize = 4096;
+
+    /// Lets the CPU see a small result the GPU was just asked to write, once the GPU is done.
+    /// Doesn't wait for it. Games that read results back look for them some frames later.
+    void ReturnToCpu(VAddr address, u64 size);
+
     /// Return buffer id for the specified region
     BufferId FindBuffer(VAddr device_addr, u32 size);
 

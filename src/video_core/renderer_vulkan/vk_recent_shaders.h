@@ -13,7 +13,11 @@ namespace Vulkan {
 
 // Keeps the game's code of the last few shaders compiled. When the GPU hangs, a shader used for
 // the first time is the usual reason, and its code is needed to find out why.
-void RememberShader(std::string name, std::span<const u32> code);
+void RememberShader(std::string name, u64 hash, std::span<const u32> code);
+
+// Writes the code of one shader to the log. Each is written once, and only while the total stays
+// reasonable for a log.
+void LogShaderOnce(u64 hash);
 
 // While one of these exists, a failed check on this thread also writes the shader last given to
 // RememberShader to the log: it is the one that could not be translated.

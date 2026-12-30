@@ -461,6 +461,77 @@ void BufferCache::StoreGdsToMemory(VAddr dst, u32 gds_offset) {
     });
 }
 
+void BufferCache::ReturnToCpu(VAddr address, u64 size) {
+    auto* memory = Core::Memory::Instance();
+    // The other modes track what the CPU reads, and bring it back then.
+    if (size == 0 || size > MaxReturnSize ||
+        EmulatorSettings.GetReadbacksMode() != GpuReadbacksMode::Disabled ||
+        !IsRegionGpuModified(address, size) || !memory->IsValidMapping(address, size)) {
+        return;
+    }
+    std::vector<u8> before(size);
+    std::memcpy(before.data(), std::bit_cast<const void*>(address), size);
+
+    const Buffer& buffer = slot_buffers[FindBuffer(address, static_cast<u32>(size))];
+    const auto [download, offset] = download_buffer.Map(size, 4);
+    download_buffer.Commit();
+    scheduler.EndRendering();
+    const auto cmdbuf = scheduler.CommandBuffer();
+    const vk::MemoryBarrier2 written = {
+        .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+        .srcAccessMask = vk::AccessFlagBits2::eMemoryWrite,
+        .dstStageMask = vk::PipelineStageFlagBits2::eCopy,
+        .dstAccessMask = vk::AccessFlagBits2::eTransferRead,
+    };
+    cmdbuf.pipelineBarrier2(vk::DependencyInfo{
+        .memoryBarrierCount = 1,
+        .pMemoryBarriers = &written,
+    });
+    cmdbuf.copyBuffer(buffer.Handle(), download_buffer.Handle(),
+                      vk::BufferCopy{
+                          .srcOffset = buffer.Offset(address),
+                          .dstOffset = offset,
+                          .size = size,
+                      });
+    const vk::MemoryBarrier2 copied = {
+        .srcStageMask = vk::PipelineStageFlagBits2::eCopy,
+        .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
+        .dstStageMask =
+            vk::PipelineStageFlagBits2::eAllCommands | vk::PipelineStageFlagBits2::eHost,
+        .dstAccessMask = vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite |
+                         vk::AccessFlagBits2::eHostRead,
+    };
+    cmdbuf.pipelineBarrier2(vk::DependencyInfo{
+        .memoryBarrierCount = 1,
+        .pMemoryBarriers = &copied,
+    });
+
+    scheduler.DeferOperation([this, address, size, download, offset, before = std::move(before)] {
+        auto* memory = Core::Memory::Instance();
+        if (!memory->IsValidMapping(address, size)) {
+            return;
+        }
+        if (std::memcmp(before.data(), std::bit_cast<const void*>(address), size) != 0) {
+            // The game has used this memory for something else since.
+            return;
+        }
+        if (!download_buffer.is_coherent) {
+            vmaInvalidateAllocation(instance.GetAllocator(), download_buffer.buffer.allocation,
+                                    offset, size);
+        }
+        if (!memory->TryWriteBacking(std::bit_cast<void*>(address), download, size)) {
+            return;
+        }
+        if (static u32 logs = 0; size >= 16 && logs < 60) {
+            ++logs;
+            std::array<float, 4> value;
+            std::memcpy(value.data(), download, sizeof(value));
+            LOG_INFO(Render_Vulkan, "returned {:#x} bytes to {:#x}: {} {} {} {}", size, address,
+                     value[0], value[1], value[2], value[3]);
+        }
+    });
+}
+
 void BufferCache::PeekBuffer(VAddr address, std::span<std::byte> out) {
     const u32 size = static_cast<u32>(out.size());
     Buffer& buffer = slot_buffers[FindBuffer(address, size)];
