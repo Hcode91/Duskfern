@@ -102,6 +102,7 @@ fun HomeScreen(
     var page by remember { mutableStateOf(HomePage.Home) }
     var showSettings by remember { mutableStateOf(false) }
     var optionsFor by remember { mutableStateOf<GameItem?>(null) }
+    var modsFor by remember { mutableStateOf<GameItem?>(null) }
     val gamepad by produceState(initialValue = hasGamepad()) {
         while (true) {
             value = hasGamepad()
@@ -189,7 +190,7 @@ fun HomeScreen(
         }
     }
 
-    OnNavKey(enabled = !showSettings && optionsFor == null && openTrophies == null && !overlayActive) { key ->
+    OnNavKey(enabled = !showSettings && optionsFor == null && modsFor == null && openTrophies == null && !overlayActive) { key ->
         keysUsed = true
         if (key == NavKey.Menu) {
             showSettings = true
@@ -303,7 +304,16 @@ fun HomeScreen(
                 settings = settings,
                 onPlay = { optionsFor = null; onGameSelected(game) },
                 onClearShaderCache = { onClearShaderCache(game.titleId) },
+                onImageMods = { optionsFor = null; modsFor = game },
                 onClose = { optionsFor = null },
+            )
+        }
+
+        modsFor?.let { game ->
+            ImageModsScreen(
+                game,
+                exportFolder = java.io.File(settings.libraryPaths.first(), "pictures/${game.titleId}"),
+                onClose = { modsFor = null; optionsFor = game },
             )
         }
 
@@ -365,8 +375,10 @@ private fun GameOptionsPanel(
     settings: Settings,
     onPlay: () -> Unit,
     onClearShaderCache: () -> String,
+    onImageMods: () -> Unit,
     onClose: () -> Unit,
 ) {
+    val hasImageMods = remember { com.hcode91.duskfern.mods.ImageMods.mayWork(java.io.File(game.directoryPath)) }
     var message by remember { mutableStateOf<String?>(null) }
     var row by remember { mutableIntStateOf(0) }
     // Read so the rows recompose when a value changes.
@@ -462,6 +474,12 @@ private fun GameOptionsPanel(
                         com.hcode91.duskfern.ps4.Ps4Runtime.aotDir(context, game.titleId).deleteRecursively()
                         message = context.getString(R.string.ps4_aot_deleted)
                     },
+                )
+            } else null,
+            if (hasImageMods) {
+                SettingItem(
+                    context.getString(R.string.image_mods), context.getString(R.string.image_mods_desc),
+                    onConfirm = onImageMods,
                 )
             } else null,
             SettingItem(
