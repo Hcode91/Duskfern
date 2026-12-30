@@ -11,6 +11,7 @@
 #include "core/emulator_settings.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/backend/spirv/fma_split_diag.h"
+#include "shader_recompiler/frontend/translate/translate.h"
 #include "shader_recompiler/info.h"
 #include "shader_recompiler/recompiler.h"
 #include "shader_recompiler/runtime_info.h"
@@ -645,8 +646,18 @@ vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::Runtim
     DumpShader(code, info.pgm_hash, info.stage, perm_idx, "bin");
     RememberShader(GetShaderName(info.stage, info.pgm_hash, perm_idx), code);
 
-    const auto ir_program = Shader::TranslateProgram(code, pools, info, runtime_info, profile);
-    auto spv = Shader::Backend::SPIRV::EmitSPIRV(profile, runtime_info, ir_program, binding);
+    Shader::Gcn::reads_exec_half = false;
+    auto spv = [&] {
+        const ShaderTranslationScope scope;
+        const auto ir_program = Shader::TranslateProgram(code, pools, info, runtime_info, profile);
+        return Shader::Backend::SPIRV::EmitSPIRV(profile, runtime_info, ir_program, binding);
+    }();
+    if (static u32 logged = 0; Shader::Gcn::reads_exec_half && logged < 4) {
+        // Few games do this, so keep the first ones' code to check the translation with.
+        ++logged;
+        LOG_INFO(Render_Vulkan, "Shader {:#x} reads half of EXEC", info.pgm_hash);
+        LogLastShader();
+    }
     DumpShader(spv, info.pgm_hash, info.stage, perm_idx, "spv");
     if (Shader::Backend::SPIRV::ShouldSplitFmaNoContraction(info.pgm_hash, info.stage) &&
         EmulatorSettings.IsDumpShaders()) {

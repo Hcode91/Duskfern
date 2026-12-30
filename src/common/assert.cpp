@@ -13,7 +13,16 @@
 #error "Missing Crash() implementation for target CPU architecture."
 #endif
 
+static void (*assert_hook)() = nullptr;
+
+void SetAssertHook(void (*hook)()) {
+    assert_hook = hook;
+}
+
 void assert_fail_impl() {
+    if (assert_hook != nullptr) {
+        assert_hook();
+    }
     Common::Singleton<Core::Emulator>::Instance()->Shutdown();
     Crash();
 }

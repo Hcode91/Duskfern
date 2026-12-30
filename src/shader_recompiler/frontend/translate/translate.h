@@ -17,6 +17,9 @@ struct Profile;
 
 namespace Shader::Gcn {
 
+// Set when the shader being translated on this thread used half of EXEC as a number.
+inline thread_local bool reads_exec_half{};
+
 enum class ConditionOp : u32 {
     F,
     EQ,

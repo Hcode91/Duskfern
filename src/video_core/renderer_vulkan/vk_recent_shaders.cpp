@@ -11,6 +11,9 @@
 
 #include "video_core/renderer_vulkan/vk_recent_shaders.h"
 
+// Defined in common/assert.cpp, called when a check fails, before the program stops.
+void SetAssertHook(void (*hook)());
+
 namespace Vulkan {
 
 namespace {
@@ -70,6 +73,43 @@ static void LogUnfinishedWork() {
     }
 }
 
+static void PrintShader(const std::string& name, const std::vector<u32>& code) {
+    std::fprintf(stderr, "DUSKFERN_SHADER begin %s words=%zu\n", name.c_str(), code.size());
+    for (std::size_t i = 0; i < code.size(); i += WordsPerLine) {
+        std::string line;
+        for (std::size_t j = i; j < std::min(code.size(), i + WordsPerLine); ++j) {
+            char word[9];
+            std::snprintf(word, sizeof(word), "%08x", code[j]);
+            line += word;
+        }
+        std::fprintf(stderr, "DUSKFERN_SHADER %s\n", line.c_str());
+    }
+    std::fprintf(stderr, "DUSKFERN_SHADER end %s\n", name.c_str());
+}
+
+void LogLastShader() {
+    std::scoped_lock lk{mutex};
+    if (!recent.empty()) {
+        PrintShader(recent.back().first, recent.back().second);
+        std::fflush(stderr);
+    }
+}
+
+static thread_local bool translating{};
+
+ShaderTranslationScope::ShaderTranslationScope() {
+    translating = true;
+    SetAssertHook([] {
+        if (std::exchange(translating, false)) {
+            LogLastShader();
+        }
+    });
+}
+
+ShaderTranslationScope::~ShaderTranslationScope() {
+    translating = false;
+}
+
 void LogRecentShaders() {
     std::scoped_lock lk{mutex};
     if (logged) {
@@ -77,17 +117,7 @@ void LogRecentShaders() {
     }
     logged = true;
     for (const auto& [name, code] : recent) {
-        std::fprintf(stderr, "DUSKFERN_SHADER begin %s words=%zu\n", name.c_str(), code.size());
-        for (std::size_t i = 0; i < code.size(); i += WordsPerLine) {
-            std::string line;
-            for (std::size_t j = i; j < std::min(code.size(), i + WordsPerLine); ++j) {
-                char word[9];
-                std::snprintf(word, sizeof(word), "%08x", code[j]);
-                line += word;
-            }
-            std::fprintf(stderr, "DUSKFERN_SHADER %s\n", line.c_str());
-        }
-        std::fprintf(stderr, "DUSKFERN_SHADER end %s\n", name.c_str());
+        PrintShader(name, code);
     }
     LogUnfinishedWork();
     std::fflush(stderr);

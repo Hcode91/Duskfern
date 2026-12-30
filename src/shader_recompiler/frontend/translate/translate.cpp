@@ -386,6 +386,20 @@ T Translator::GetSrc(const InstOperand& operand) {
             value = ir.BitCast<IR::U32>(ir.GetScc());
         }
         break;
+    case OperandField::ExecLo:
+    case OperandField::ExecHi: {
+        // Half of the 64-lane EXEC mask (as upstream shadPS4 #4972).
+        reads_exec_half = true;
+        const IR::Value ballot = ir.Ballot(ir.GetExec());
+        const IR::U32 half{
+            ir.CompositeExtract(ballot, operand.field == OperandField::ExecHi ? 1U : 0U)};
+        if constexpr (is_float) {
+            value = ir.BitCast<IR::F32>(half);
+        } else {
+            value = half;
+        }
+        break;
+    }
     default:
         UNREACHABLE_MSG("unexpected operand: {}", std::to_underlying(operand.field));
     }

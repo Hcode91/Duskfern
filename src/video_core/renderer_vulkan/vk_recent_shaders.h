@@ -15,6 +15,17 @@ namespace Vulkan {
 // the first time is the usual reason, and its code is needed to find out why.
 void RememberShader(std::string name, std::span<const u32> code);
 
+// While one of these exists, a failed check on this thread also writes the shader last given to
+// RememberShader to the log: it is the one that could not be translated.
+class ShaderTranslationScope {
+public:
+    ShaderTranslationScope();
+    ~ShaderTranslationScope();
+};
+
+// Writes the shader last given to RememberShader to the log.
+void LogLastShader();
+
 // One draw or dispatch, kept so that a GPU hang can be traced to what was being drawn. For
 // indirect ones the counts are only known to the GPU.
 struct RecentWork {
