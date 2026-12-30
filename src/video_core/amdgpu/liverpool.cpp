@@ -384,8 +384,20 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 case PM4CmdNop::PayloadType::PatchedFlip: {
                     // There is no evidence that GPU CP drives flip events by parsing
                     // special NOP packets. For convenience lets assume that it does.
-                    Platform::IrqC::Instance()->Signal(Platform::InterruptId::GfxFlip,
-                                                       nop->data_block[1]);
+                    if (!Platform::IrqC::Instance()->Signal(Platform::InterruptId::GfxFlip,
+                                                            nop->data_block[1])) {
+                        // The guest had the GPU run commands of an earlier frame again. The packet
+                        // before this one, see PatchFlipRequest, has locked the buffer.
+                        const auto* lock = reinterpret_cast<const PM4CmdWriteData*>(
+                            reinterpret_cast<const u32*>(header) - 5);
+                        const u64* label = lock->Address<u64*>();
+                        if (vo_port != nullptr && lock->header.opcode == PM4ItOpcode::WriteData &&
+                            vo_port->IsVoLabel(label)) {
+                            LOG_WARNING(Render_Vulkan, "Repeated flip of buffer {}, {} dwords left",
+                                        vo_port->LabelIndex(label), dcb.size());
+                            vo_port->ReleaseRepeatedLock(vo_port->LabelIndex(label));
+                        }
+                    }
                     break;
                 }
                 case PM4CmdNop::PayloadType::DebugMarkerPush: {

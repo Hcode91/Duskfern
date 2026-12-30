@@ -98,7 +98,8 @@ struct IrqController {
         }
     }
 
-    void Signal(InterruptId irq, u32 token) {
+    // Returns false if nothing waits for the token: the marker with it was already handled.
+    bool Signal(InterruptId irq, u32 token) {
         ASSERT_MSG(static_cast<u32>(irq) <= static_cast<u32>(InterruptId::InterruptIdMax),
                    "Unexpected IRQ signaled");
         auto& ctx = irq_contexts.try_emplace(irq).first->second;
@@ -111,14 +112,18 @@ struct IrqController {
         }
 
         const auto it = ctx.keyed_one_time_subscribers.find(token);
-        ASSERT_MSG(it != ctx.keyed_one_time_subscribers.end(),
-                   "Unknown one-time IRQ token: irq={} token={} last_registered={} "
-                   "last_completed={} pending={}",
-                   magic_enum::enum_name(irq), token, ctx.last_registered_token,
-                   ctx.last_completed_token, ctx.keyed_one_time_subscribers.size());
+        if (it == ctx.keyed_one_time_subscribers.end()) {
+            LOG_WARNING(Core,
+                        "One-time IRQ token already handled: irq={} token={} last_registered={} "
+                        "last_completed={} pending={}",
+                        magic_enum::enum_name(irq), token, ctx.last_registered_token,
+                        ctx.last_completed_token, ctx.keyed_one_time_subscribers.size());
+            return false;
+        }
         it->second(irq);
         ctx.last_completed_token = token;
         ctx.keyed_one_time_subscribers.erase(it);
+        return true;
     }
 
 private:

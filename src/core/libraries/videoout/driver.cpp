@@ -303,7 +303,13 @@ void VideoOutDriver::Flip(const Request& req) {
         port->SignalVoLabel();
     }
     // save to prev buf index
-    port->prev_index = req.index;
+    {
+        std::scoped_lock lock{port->port_mutex};
+        port->prev_index = req.index;
+        if (req.index >= 0 && port->pending_flips[req.index] != 0) {
+            --port->pending_flips[req.index];
+        }
+    }
     if (req.eop && req.lock_generation != FlipLabelTracker::kInvalidGeneration && req.index >= 0) {
         std::scoped_lock lock{port->port_mutex};
         port->flip_labels.ScheduleRetirement(req.index, req.lock_generation,
@@ -341,6 +347,9 @@ bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg,
 
         if (is_eop) {
             ++port->flip_status.gc_queue_num;
+        }
+        if (index >= 0) {
+            ++port->pending_flips[index];
         }
         ++port->flip_status.flip_pending_num; // integral GPU and CPU pending flips counter
         port->flip_status.submit_tsc = Libraries::Kernel::sceKernelReadTsc();

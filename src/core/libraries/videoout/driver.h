@@ -37,6 +37,27 @@ struct VideoOutPort {
     bool is_open = false;
     bool is_hdr = false;
     FlipLabelTracker flip_labels;
+    std::array<u32, MaxDisplayBuffers> pending_flips{}; ///< Submitted and not shown yet, by buffer
+
+    // The GPU ran a flip's commands a second time, which locked the buffer again without a flip to
+    // unlock it. Undoes that, unless another flip of the same buffer is on its way.
+    void ReleaseRepeatedLock(s32 index) {
+        {
+            std::scoped_lock lock{port_mutex};
+            if (index < 0 || index >= static_cast<s32>(MaxDisplayBuffers) ||
+                pending_flips[index] != 0) {
+                return;
+            }
+            if (index == prev_index) {
+                // On screen now, so it is released as usual.
+                flip_labels.ScheduleRetirement(index, flip_labels.Generation(index),
+                                               vblank_status.count + 1);
+                return;
+            }
+            buffer_labels[index] = 0;
+        }
+        SignalVoLabel();
+    }
 
     s32 LabelIndex(const u64* address) const {
         if (!IsVoLabel(address)) {
