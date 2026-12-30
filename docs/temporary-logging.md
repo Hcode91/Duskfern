@@ -10,7 +10,7 @@ Paths are in the core's source (branch `core-0.18`).
 
 | What | Cost | Where | Added for | Turn off when |
 | --- | --- | --- | --- | --- |
-| Frame checks (`FRAME n ...`) | A short hitch every 20 s, 9 times at most, plus a few MB of log. Kawaii Puzzle Quest only | `vk_frame_check.cpp`, `CheckFrame*` calls in `vk_rasterizer.cpp`, `LogShaderOnce` in `vk_recent_shaders.cpp` | Black 3D picture in Kawaii Puzzle Quest | That picture is fixed |
+| Frame checks (`FRAME n ...`) | A short hitch every 20 s, 4 times at most, plus a few MB of log. Kawaii Puzzle Quest only | `vk_frame_check.cpp`, `CheckFrame*` calls in `vk_rasterizer.cpp`, `LogShaderOnce` in `vk_recent_shaders.cpp` | Black 3D picture in Kawaii Puzzle Quest | That picture is fixed |
 | Watched compute shaders (`cs=... took n ms`) | Waits for the GPU on the first 2 runs of every compute shader, and on every run of one that took 15 ms or more until it is quick again. All games | `BeginWatchedDispatch`, `EndWatchedDispatch` in `vk_rasterizer.cpp` | GPU hangs | Kawaii Puzzle Quest is playable |
 | Watched effects (`effect vs=...`) | The same, for draws that build their vertices from buffers, and reads those buffers back. All games | `BeginWatchedDraw`, `EndWatchedDraw` in `vk_rasterizer.cpp` | GPU hangs | Kawaii Puzzle Quest is playable |
 
