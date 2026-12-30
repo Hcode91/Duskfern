@@ -1,0 +1,25 @@
+{
+  "title": "Kawaii Puzzle Quest",
+  "title_ids": ["CUSA53327"],
+  "trophies": [
+    {"id": 0, "name": "Master of the Grid", "grade": "P", "detail": "Earn all the other trophies"},
+    {"id": 1, "name": "First Blood", "grade": "B", "detail": "Beat 4 enemies in one game"},
+    {"id": 2, "name": "Getting Started", "grade": "S", "detail": "Beat 8 enemies in one game"},
+    {"id": 3, "name": "On a Roll", "grade": "S", "detail": "Beat 12 enemies in one game"},
+    {"id": 4, "name": "Unstoppable", "grade": "G", "detail": "Beat 16 enemies in one game"},
+    {"id": 5, "name": "Master Exterminator", "grade": "G", "detail": "Beat 20 enemies in one game"},
+    {"id": 6, "name": "Better Luck Next Time", "grade": "S", "detail": "Lose your first game"},
+    {"id": 7, "name": "Baby Steps", "grade": "B", "detail": "Finish Episode 1"},
+    {"id": 8, "name": "Getting There", "grade": "S", "detail": "Finish Episode 2"},
+    {"id": 9, "name": "Grid Conqueror", "grade": "G", "detail": "Finish Episode 3"},
+    {"id": 10, "name": "Chapter One Hero", "grade": "G", "detail": "Finish Chapter 1"},
+    {"id": 11, "name": "Novice Explorer", "grade": "B", "detail": "Finish Episode 4"},
+    {"id": 12, "name": "Keep It Up", "grade": "S", "detail": "Finish Episode 5"},
+    {"id": 13, "name": "Strategic Mind", "grade": "G", "detail": "Finish Episode 6"},
+    {"id": 14, "name": "Chapter Two Champion", "grade": "G", "detail": "Finish Chapter 2"},
+    {"id": 15, "name": "Experienced Player", "grade": "B", "detail": "Finish Episode 7"},
+    {"id": 16, "name": "Almost There", "grade": "S", "detail": "Finish Episode 8"},
+    {"id": 17, "name": "Grand Finale", "grade": "G", "detail": "Finish Episode 9"},
+    {"id": 18, "name": "Chapter Three Master", "grade": "G", "detail": "Finish Chapter 3"}
+  ]
+}
