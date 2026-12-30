@@ -38,6 +38,11 @@ class ImageMods private constructor(
     private val folder = modFolder
     private var mod: UnrealContainer? = null
 
+    /** A picture in the mod: its chunk, and how it is stored there. */
+    private class Replacement(val chunk: Int, val texture: UnrealTexture)
+
+    private var replacements = emptyMap<GameImage, Replacement>()
+
     val images: List<GameImage>
 
     init {
@@ -61,27 +66,36 @@ class ImageMods private constructor(
         mod?.close()
         // A mod that cannot be read is replaced by the next change.
         mod = File(folder, "$MOD_NAME.utoc").takeIf { it.isFile }?.let { runCatching { UnrealContainer(it) }.getOrNull() }
+        replacements = mod?.let { mod -> images.mapNotNull { image -> find(mod, image)?.let { image to it } }.toMap() }.orEmpty()
     }
 
-    /** The chunk of the mod that replaces this picture. */
-    private fun replacement(image: GameImage): Int? {
-        val chunk = mod?.files?.get(image.path) ?: return null
-        return chunk.takeIf { mod?.length(it) == image.container.length(image.chunk) && mod?.position(it) != null }
+    /**
+     * What replaces a picture. It may have been made from another version of the game, in which what is
+     * around the pixels differs, so only the picture itself has to be of the same kind.
+     */
+    private fun find(mod: UnrealContainer, image: GameImage): Replacement? {
+        val chunk = mod.files[image.path] ?: return null
+        if (mod.position(chunk) == null) return null
+        val length = mod.length(chunk)
+        val texture = UnrealTexture.find(mod.read(chunk, 0, minOf(length, UnrealTexture.HEAD.toLong()).toInt()), length) ?: return null
+        val same = texture.width == image.width && texture.height == image.height && texture.format == image.texture.format
+        return if (same) Replacement(chunk, texture) else null
     }
 
     @Synchronized
-    fun isChanged(image: GameImage): Boolean = replacement(image) != null
+    fun isChanged(image: GameImage): Boolean = image in replacements
 
     val changedCount: Int get() = images.count(::isChanged)
 
     /**
-     * The picture that shows the same scene in another shape: the small one ("T_Beach1_Rectangle") of
-     * a full one ("T_Beach1"), or the other way round.
+     * The picture that shows the same scene in another shape: the small one ("T_Beach1_Rectangle" or
+     * "T_Cowgirl1_Cover") of a full one ("T_Beach1"), or the other way round.
      */
     fun partner(image: GameImage): GameImage? {
         val name = image.name.lowercase()
-        val other = if (name.endsWith(SMALL)) name.removeSuffix(SMALL) else name + SMALL
-        return images.firstOrNull { it.folder == image.folder && it.name.lowercase() == other }
+        val ending = SMALL.firstOrNull { name.endsWith(it) }
+        val others = if (ending != null) listOf(name.removeSuffix(ending)) else SMALL.map { name + it }
+        return images.firstOrNull { it.folder == image.folder && it.name.lowercase() in others }
     }
 
     /** The picture as it is now, or as the game has it, no larger than [most] pixels a side. */
@@ -90,9 +104,9 @@ class ImageMods private constructor(
         val scale = minOf(1.0, most.toDouble() / maxOf(image.width, image.height))
         val width = (image.width * scale).toInt().coerceAtLeast(1)
         val height = (image.height * scale).toInt().coerceAtLeast(1)
-        val changed = if (original) null else replacement(image)
-        val pixels = image.texture.sample(width, height) { from, size ->
-            if (changed != null) mod!!.read(changed, from.toLong(), size)
+        val changed = if (original) null else replacements[image]
+        val pixels = (changed?.texture ?: image.texture).sample(width, height) { from, size ->
+            if (changed != null) mod!!.read(changed.chunk, from.toLong(), size)
             else image.container.read(image.chunk, from.toLong(), size)
         }
         return Preview(width, height, pixels)
@@ -104,12 +118,13 @@ class ImageMods private constructor(
     @Synchronized
     fun change(changes: Map<GameImage, PixelRows?>) {
         val old = mod
-        val kept = images.filter { it !in changes }.mapNotNull { image -> replacement(image)?.let { image to it } }
+        val kept = images.filter { it !in changes }.mapNotNull { image -> replacements[image]?.let { image to it } }
         val new = changes.mapNotNull { (image, pixels) -> pixels?.let { image to it } }
         val writer = UnrealModWriter(folder, MOD_NAME)
         if (kept.isEmpty() && new.isEmpty()) {
             old?.close()
             mod = null
+            replacements = emptyMap()
             writer.remove()
             removeEmptyFolders()
             return
@@ -117,20 +132,24 @@ class ImageMods private constructor(
         val used = (kept.map { it.first } + new.map { it.first }).map { it.container }.distinct()
         val entries = used.fold(emptyMap<Long, PackageEntry>()) { all, container -> all + container.packageEntries() }
         writer.write(entries) {
-            for ((image, chunk) in kept) add(image.path, image.container.ids[image.chunk]) { old!!.copy(chunk, it) }
-            for ((image, pixels) in new) {
+            // Every picture goes into the package as this version of the game has it.
+            fun add(image: GameImage, pixels: ((ByteArray, Int) -> Unit) -> Unit) {
                 val texture = image.texture
                 val length = image.container.length(image.chunk).toInt()
                 add(image.path, image.container.ids[image.chunk]) { out ->
                     out(image.container.read(image.chunk, 0, texture.start), texture.start)
-                    texture.encode(pixels, out)
+                    pixels(out)
                     val end = texture.start + texture.size
                     out(image.container.read(image.chunk, end.toLong(), length - end), length - end)
                 }
             }
+            for ((image, earlier) in kept) {
+                add(image) { old!!.copy(earlier.chunk, earlier.texture.start.toLong(), earlier.texture.size.toLong(), it) }
+            }
+            for ((image, pixels) in new) add(image) { image.texture.encode(pixels, it) }
         }
         openMod()
-        val wrong = (kept.map { it.first } + new.map { it.first }).any { replacement(it) == null }
+        val wrong = (kept.map { it.first } + new.map { it.first }).any { it !in replacements }
         if (wrong) throw IOException("the mod could not be read back")
     }
 
@@ -151,7 +170,9 @@ class ImageMods private constructor(
 
     companion object {
         const val MOD_NAME = "duskfern-mods_p"
-        private const val SMALL = "_rectangle"
+
+        /** How the names of small pictures end. */
+        val SMALL = listOf("_rectangle", "_cover")
 
         /** The folders with the game's containers, such as "gametemplate/content/paks". */
         private fun pakFolders(root: File): List<File> = root.listFiles().orEmpty().filter { it.isDirectory }

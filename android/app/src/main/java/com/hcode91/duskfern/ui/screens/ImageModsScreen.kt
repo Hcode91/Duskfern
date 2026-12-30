@@ -94,9 +94,11 @@ class ImageFolder(val label: String, val images: List<GameImage>)
 fun imageFolders(images: List<GameImage>): List<ImageFolder> {
     val groups = images.groupBy { it.isEngine to it.folder }
     val names = groups.mapValues { (_, list) -> list.map { it.name.lowercase() }.toSet() }
-    val levels = groups.keys.filter { key -> names.getValue(key).any { it + "_rectangle" in names.getValue(key) } }
+    val levels = groups.keys.filter { key -> names.getValue(key).any { name -> ImageMods.SMALL.any { name + it in names.getValue(key) } } }
         .map { it.second.substringBeforeLast('/', "") }.toSet()
-    fun last(folder: String, parts: Int) = folder.split('/').takeLast(parts).joinToString(" / ").replace('_', ' ')
+    // "Cowgirl / Textures" says no more than "Cowgirl".
+    fun last(folder: String, parts: Int) = folder.split('/').let { all -> all.filter { it != "Textures" }.ifEmpty { all } }
+        .takeLast(parts).joinToString(" / ").replace('_', ' ')
     val short = groups.keys.groupingBy { last(it.second, 1) }.eachCount()
     return groups.entries
         .sortedWith(compareBy({ it.key.first }, { it.key.second.substringBeforeLast('/', "") !in levels }, { it.key.second }))

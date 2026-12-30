@@ -67,8 +67,8 @@ class UnrealContainer(val toc: File) : AutoCloseable {
         val partitions = b.getInt(52)
         containerId = b.getLong(56)
         val flags = b.get(80).toInt()
-        // Later versions store other hashes, and earlier ones other package headers.
-        if (version !in 4..6 || b.getInt(32) != 12 || partitions > 1) {
+        // Versions 7 and 8 only store other hashes, at the end of the file, which are not used here.
+        if (version !in 4..8 || b.getInt(32) != 12 || partitions > 1) {
             throw UnsupportedGameException("Unreal container version $version")
         }
         if (flags and (FLAG_ENCRYPTED or FLAG_SIGNED) != 0) throw UnsupportedGameException("protected files")
@@ -116,15 +116,13 @@ class UnrealContainer(val toc: File) : AutoCloseable {
         return out
     }
 
-    /** Copies a chunk without holding it in memory. */
-    fun copy(chunk: Int, to: (ByteArray, Int) -> Unit) {
-        val buffer = ByteArray(1 shl 20)
+    /** Copies part of a chunk without holding it all in memory. */
+    fun copy(chunk: Int, from: Long, size: Long, to: (ByteArray, Int) -> Unit) {
         var done = 0L
-        while (done < lengths[chunk]) {
-            val size = minOf(buffer.size.toLong(), lengths[chunk] - done).toInt()
-            read(chunk, done, size).copyInto(buffer)
-            to(buffer, size)
-            done += size
+        while (done < size) {
+            val part = read(chunk, from + done, minOf(1L shl 20, size - done).toInt())
+            to(part, part.size)
+            done += part.size
         }
     }
 
@@ -136,7 +134,7 @@ class UnrealContainer(val toc: File) : AutoCloseable {
         val chunk = ids.indexOfFirst { it.type == ChunkId.CONTAINER_HEADER }
         if (chunk < 0) throw UnsupportedGameException("no container header")
         val b = le(read(chunk))
-        if (b.getInt(0) != HEADER_MAGIC || b.getInt(4) != HEADER_VERSION) {
+        if (b.getInt(0) != HEADER_MAGIC || b.getInt(4) !in HEADER_VERSION..HEADER_VERSION_LATEST) {
             throw UnsupportedGameException("container header version ${b.getInt(4)}")
         }
         val count = b.getInt(16)
@@ -192,6 +190,9 @@ class UnrealContainer(val toc: File) : AutoCloseable {
         internal const val HEADER_SIZE = 144
         internal const val HEADER_MAGIC = 0x496f436e
         internal const val HEADER_VERSION = 3
+
+        /** Differs only in a list of soft references after everything that is read here. */
+        private const val HEADER_VERSION_LATEST = 4
         internal const val NONE = -1
         private const val FLAG_ENCRYPTED = 2
         private const val FLAG_SIGNED = 4
