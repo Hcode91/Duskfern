@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -167,7 +168,20 @@ private fun Progress(game: TrophyGame) {
 @Composable
 fun TrophyListScreen(game: TrophyGame, hasKey: Boolean, onAddNames: () -> Unit, onClose: () -> Unit, active: Boolean = true) {
     val needsList = game.sets.any { it.needsList }
-    val trophies = remember(game) { game.sets.flatMap { it.trophies } }
+    // The game's own trophies come first, then those of each DLC under its name.
+    val sections = remember(game) { game.sets.flatMap { set -> set.trophies.groupBy { it.dlc }.toList().sortedBy { it.first.isNotEmpty() } } }
+    val trophies = remember(sections) { sections.flatMap { it.second } }
+    val headings = sections.any { it.first.isNotEmpty() }
+    // The trophies as they are laid out: a section starts on a new row.
+    val rows = remember(sections) {
+        var next = 0
+        sections.flatMap { (_, list) -> list.indices.map { next + it }.chunked(TrophyColumns).also { next += list.size } }
+    }
+    fun move(from: Int, by: Int): Int {
+        val row = rows.indexOfFirst { from in it }
+        val target = rows.getOrNull(row + by) ?: return from
+        return target[rows[row].indexOf(from).coerceAtMost(target.size - 1)]
+    }
     var focused by remember(game.titleId) { mutableIntStateOf(0) }
     val grid = rememberLazyGridState()
     OnNavKey(enabled = active) { key ->
@@ -175,15 +189,20 @@ fun TrophyListScreen(game: TrophyGame, hasKey: Boolean, onAddNames: () -> Unit, 
         when (key) {
             NavKey.Left -> focused = (focused - 1).coerceAtLeast(0)
             NavKey.Right -> focused = (focused + 1).coerceAtMost(last)
-            NavKey.Up -> focused = (focused - TrophyColumns).coerceAtLeast(0)
-            NavKey.Down -> focused = (focused + TrophyColumns).coerceAtMost(last)
+            NavKey.Up -> focused = move(focused, -1)
+            NavKey.Down -> focused = move(focused, 1)
             NavKey.Secondary -> if (needsList) onAddNames()
             NavKey.Back, NavKey.Menu -> onClose()
             else -> Unit
         }
     }
     LaunchedEffect(focused) {
-        if (focused > 0) grid.animateScrollToItem((focused - TrophyColumns).coerceAtLeast(0))
+        if (focused == 0) return@LaunchedEffect
+        // One row above it stays in view; headings are items of the grid too.
+        val above = move(focused, -1)
+        var before = 0
+        val headingsAbove = if (headings) sections.count { (_, list) -> (before <= above).also { before += list.size } } else 0
+        grid.animateScrollToItem(above + headingsAbove)
     }
     Column(
         Modifier.fillMaxSize().background(Dusk.Background).clickable(enabled = false) {}
@@ -215,8 +234,28 @@ fun TrophyListScreen(game: TrophyGame, hasKey: Boolean, onAddNames: () -> Unit, 
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            itemsIndexed(trophies) { i, trophy -> TrophyRow(trophy, focused = i == focused) { focused = i } }
+            var first = 0
+            for ((dlc, list) in sections) {
+                val start = first
+                first += list.size
+                if (headings) item(span = { GridItemSpan(maxLineSpan) }) { SectionHeading(dlc, list) }
+                itemsIndexed(list) { i, trophy -> TrophyRow(trophy, focused = start + i == focused) { focused = start + i } }
+            }
         }
+    }
+}
+
+@Composable
+private fun SectionHeading(dlc: String, trophies: List<Trophy>) {
+    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            dlc.ifEmpty { stringResource(R.string.trophies_base_game) }, Modifier.weight(1f, fill = false),
+            style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            stringResource(R.string.trophies_earned, trophies.count { it.earnedAt != null }, trophies.size),
+            Modifier.padding(start = 14.dp), style = MaterialTheme.typography.bodySmall, color = Dusk.TextSecondary,
+        )
     }
 }
 

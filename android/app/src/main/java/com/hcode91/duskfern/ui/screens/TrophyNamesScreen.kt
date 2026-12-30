@@ -70,9 +70,9 @@ fun TrophyNamesScreen(game: TrophyGame, set: TrophySet, library: File, onSaved: 
         message = null
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching(page).getOrNull() }
-            val entries = result?.matching(set.trophies.map { it.id }.toSet())
-            if (entries != null) {
-                found = Found(entries, result.numbered)
+            if (result != null && result.fits(set.trophies.map { it.id }.toSet())) {
+                // With the names of DLC that an update may bring later.
+                found = Found(result.entries, result.numbered)
             } else {
                 message = if (result == null) context.getString(R.string.trophy_names_not_found)
                 else context.getString(R.string.trophy_names_other_game, result.entries.size, set.trophies.size)
@@ -98,7 +98,7 @@ fun TrophyNamesScreen(game: TrophyGame, set: TrophySet, library: File, onSaved: 
 
     fun save(names: Found) {
         val hidden = set.trophies.filter { it.hidden }.map { it.id }.toSet()
-        val entries = names.entries.mapValues { (id, entry) -> TrophyNames.Entry(entry.name, entry.detail, entry.grade, id in hidden) }
+        val entries = names.entries.mapValues { (id, entry) -> TrophyNames.Entry(entry.name, entry.detail, entry.grade, id in hidden, entry.dlc) }
         scope.launch {
             withContext(Dispatchers.IO) { runCatching { TrophyNames.save(library, game.titleId, game.title, set.npId, entries) } }
                 .onSuccess { onSaved() }
@@ -130,7 +130,7 @@ fun TrophyNamesScreen(game: TrophyGame, set: TrophySet, library: File, onSaved: 
 internal fun searchTitle(title: String) = title.replace(Regex("[™®©]"), "").replace(Regex("\\s+"), " ").trim()
 
 private fun Trophy.named(entry: TrophyNames.Entry) =
-    copy(name = entry.name, detail = entry.detail, grade = entry.grade, hidden = false)
+    copy(name = entry.name, detail = entry.detail, grade = entry.grade, hidden = false, dlc = entry.dlc)
 
 /** What to do, or the names found to compare with the pictures ([trophies]), with the buttons on the right. */
 @Composable

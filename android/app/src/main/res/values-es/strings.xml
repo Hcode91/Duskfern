@@ -189,6 +189,7 @@
     <string name="trophies_empty">Aún no hay trofeos</string>
     <string name="trophies_empty_desc">Los juegos aparecen aquí solos cuando los inicias.</string>
     <string name="trophies_none">No se han encontrado trofeos en este juego</string>
+    <string name="trophies_base_game">Juego base</string>
     <string name="trophies_earned">%1$d de %2$d conseguidos</string>
     <string name="trophies_pictures_only">Los nombres, las descripciones y las categorías están cifrados en el juego, y aún no hay una lista para este. Toca Añadir nombres para copiarlos de PSNProfiles. Los trofeos se registran igualmente.</string>
     <string name="trophies_key_pending">Inicia el juego una vez para leer los nombres con tu clave de trofeos. Si siguen sin aparecer, la clave no es correcta.</string>

@@ -140,9 +140,8 @@ class Ps4GameActivity : PadActivity() {
 
         val translate = intent.getBooleanExtra(EXTRA_AOT_GENERATE, false)
         val trophies = Trophies(filesDir, TrophyNames.of(this))
-        if (!translate) {
-            val gameDir = File(elf).absoluteFile.parentFile
-            if (gameDir != null) lifecycleScope.launch(Dispatchers.IO) {
+        val remembered = File(elf).absoluteFile.parentFile?.takeIf { !translate }?.let { gameDir ->
+            lifecycleScope.launch(Dispatchers.IO) {
                 runCatching { trophies.recordStart(titleId, titleName, gameDir) }
                     .onFailure { android.util.Log.w("Duskfern-PS4", "could not remember the game", it) }
             }
@@ -227,6 +226,7 @@ class Ps4GameActivity : PadActivity() {
                 return@launch
             }
             phase = if (translate) Phase.Translating(0, 0) else Phase.Starting
+            remembered?.join()
             val started = withContext(Dispatchers.IO) { runCatching { newSession.start() } }
             started.exceptionOrNull()?.let {
                 android.util.Log.e("Duskfern-PS4", "start failed", it)

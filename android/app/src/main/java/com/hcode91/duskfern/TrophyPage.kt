@@ -11,15 +11,11 @@ package com.hcode91.duskfern
 class TrophyPage private constructor(val entries: Map<Int, TrophyNames.Entry>, val numbered: Boolean) {
 
     /**
-     * The entries for a game with the trophies [ids], or null if the page is not of the same trophies.
-     * A page with numbers may have more: those of expansions that the game's version doesn't have yet.
+     * Whether the page has the trophies [ids] of a game. A page with numbers may have more: those of DLC
+     * that the game's version doesn't have yet.
      */
-    fun matching(ids: Set<Int>): Map<Int, TrophyNames.Entry>? = when {
-        ids.isEmpty() -> null
-        entries.keys == ids -> entries
-        numbered && entries.keys.containsAll(ids) -> entries.filterKeys { it in ids }
-        else -> null
-    }
+    fun fits(ids: Set<Int>): Boolean =
+        ids.isNotEmpty() && (entries.keys == ids || numbered && entries.keys.containsAll(ids))
 
     companion object {
         private val OPTIONS = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
@@ -27,6 +23,8 @@ class TrophyPage private constructor(val entries: Map<Int, TrophyNames.Entry>, v
         /** A link to a trophy: the game's number, the trophy's number, the link's text, and what follows in the cell. */
         private val LINK = Regex("""<a\s[^>]*href="[^"]*/trophy/(\d+)[^"/]*/(\d+)[^"]*"[^>]*>(.*?)</a>(.*?)(?:</td|$)""", OPTIONS)
         private val GRADE = Regex("""<img\s[^>]*(?:title|alt|src)="(?:[^"]*-)?(platinum|gold|silver|bronze)(?:\.\w+)?"""", OPTIONS)
+        /** The heading above the trophies of the game itself, or of one DLC. */
+        private val HEADING = Regex("""<span\s[^>]*class="title"[^>]*>(.*?)</span>""", OPTIONS)
         private val TAG = Regex("<[^>]*>")
         private val ENTITY = Regex("&(#[xX]?[0-9a-fA-F]+|\\w+);")
         private val SPACES = Regex("[\\s\\u00A0]+")
@@ -55,20 +53,32 @@ class TrophyPage private constructor(val entries: Map<Int, TrophyNames.Entry>, v
             return null
         }
 
-        private class Row(val game: String, val number: Int, val entry: TrophyNames.Entry)
+        private class Row(val game: String, val number: Int, val heading: String, val entry: TrophyNames.Entry)
 
         private fun ofHtml(html: String): TrophyPage? {
+            var heading = ""
             val rows = html.split(ROW).drop(1).mapNotNull { row ->
                 // The picture has a link too, without text.
-                val link = LINK.findAll(row).firstOrNull { plain(it.groupValues[3]).isNotEmpty() } ?: return@mapNotNull null
+                val link = LINK.findAll(row).firstOrNull { plain(it.groupValues[3]).isNotEmpty() }
+                if (link == null) {
+                    HEADING.find(row)?.let { heading = plain(it.groupValues[1]) }
+                    return@mapNotNull null
+                }
                 val (game, number, name, detail) = link.destructured
                 val grade = GRADE.find(row)?.groupValues?.get(1)
-                Row(game, number.toIntOrNull() ?: return@mapNotNull null, entry(plain(name), plain(detail), grade))
+                Row(game, number.toIntOrNull() ?: return@mapNotNull null, heading, entry(plain(name), plain(detail), grade))
             }
             // Other games can be on the page as well.
             val own = rows.groupBy { it.game }.values.maxByOrNull { it.size } ?: return null
-            // The site counts from 1, the PS4 from 0.
-            return TrophyPage(own.asReversed().associate { it.number - 1 to it.entry }, numbered = true)
+            // The first trophy is always one of the game's own.
+            val base = own.minBy { it.number }.heading
+            return TrophyPage(
+                // The site counts from 1, the PS4 from 0.
+                own.asReversed().associate { row ->
+                    row.number - 1 to row.entry.run { TrophyNames.Entry(name, detail, grade, hidden, row.heading.takeIf { it != base }.orEmpty()) }
+                },
+                numbered = true,
+            )
         }
 
         /** Each trophy is its name, its description and then how many players have it, in percent. */

@@ -28,6 +28,8 @@ data class Trophy(
     /** When it was earned, in seconds since 1970; null while locked. */
     val earnedAt: Long?,
     val iconPath: String?,
+    /** The DLC it belongs to, or empty for the game's own trophies. */
+    val dlc: String = "",
 )
 
 /** One game's trophies ([npId], e.g. NPWR12345_00) with this player's progress. */
@@ -60,9 +62,13 @@ data class TrophyGame(
 class Trophies(filesDir: File, private val names: TrophyNames = TrophyNames.None) {
     private val coreDir = File(filesDir, "ps4/home/.local/share/shadPS4")
     private val startedDir = File(filesDir, "ps4/started")
+    private val listsDir = File(coreDir, "trophy_lists")
     private val keysFile = File(coreDir, "keys.json")
 
-    /** Remembers that a game was started; it shows in the Trophies tab from then on. */
+    /**
+     * Remembers that a game was started; it shows in the Trophies tab from then on. Also hands the core the
+     * lists for its trophies, so this has to be done before the core starts.
+     */
     fun recordStart(titleId: String, title: String, gameDir: File) {
         if (titleId.isBlank()) return
         val npIds = listOf("", "-UPDATE", "-patch")
@@ -70,6 +76,8 @@ class Trophies(filesDir: File, private val names: TrophyNames = TrophyNames.None
             .filter { it.isFile }
             .flatMap { npIdsIn(it.readBytes()) }
             .distinct()
+        listsDir.mkdirs()
+        for (npId in npIds) writeAtomically(File(listsDir, "$npId.xml"), names.forCore(npId, titleId, title))
         startedDir.mkdirs()
         writeAtomically(
             File(startedDir, titleId.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json"),
@@ -110,13 +118,13 @@ class Trophies(filesDir: File, private val names: TrophyNames = TrophyNames.None
         val xml = File(dir, "Xml")
         val icons = File(dir, "Icons")
         val picturesOnly = File(xml, "icons_only").exists()
-        val ownNames = if (picturesOnly) emptyMap() else {
-            val file = File(xml, "TROP_%02d.XML".format(language)).takeIf { it.isFile } ?: File(xml, "TROP.XML")
-            trophyNodes(file).associateBy { it.id }
-        }
+        val namesFile = File(xml, "TROP_%02d.XML".format(language)).takeIf { it.isFile } ?: File(xml, "TROP.XML")
+        val ownNames = if (picturesOnly) emptyMap() else trophyNodes(namesFile).associateBy { it.id }
+        val ownGroups = if (picturesOnly) emptyMap() else nodes(namesFile, "group")
+            .associate { it.id to it.child("name").orEmpty() }
         val progress = File(coreDir, "home/$USER_ID/trophy/$npId.xml").takeIf { it.isFile } ?: File(xml, "TROPCONF.XML")
         val nodes = trophyNodes(progress)
-        val listed = if (picturesOnly) names.find(titleId, title, nodes.map { it.id }.toSet()) else null
+        val listed = if (picturesOnly) names.find(npId, titleId, title, nodes.map { it.id }.toSet()) else null
         TrophySet(
             npId = npId,
             iconPath = File(icons, "ICON0.PNG").takeIf { it.isFile }?.path,
@@ -134,6 +142,7 @@ class Trophies(filesDir: File, private val names: TrophyNames = TrophyNames.None
                         node.getAttribute("timestamp").toLongOrNull() ?: 0L
                     } else null,
                     iconPath = File(icons, "TROP%03d.PNG".format(node.id)).takeIf { it.isFile }?.path,
+                    dlc = entry?.dlc ?: node.getAttribute("gid").toIntOrNull()?.let { ownGroups[it] }.orEmpty(),
                 )
             }.sortedBy { it.id },
         )
@@ -176,9 +185,11 @@ class Trophies(filesDir: File, private val names: TrophyNames = TrophyNames.None
         private fun Element.child(name: String): String? =
             getElementsByTagName(name).item(0)?.textContent?.trim()
 
-        private fun trophyNodes(file: File): List<Element> {
+        private fun trophyNodes(file: File) = nodes(file, "trophy")
+
+        private fun nodes(file: File, name: String): List<Element> {
             val nodes = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file)
-                .getElementsByTagName("trophy")
+                .getElementsByTagName(name)
             return (0 until nodes.length).map { nodes.item(it) as Element }
         }
 

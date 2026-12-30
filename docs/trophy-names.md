@@ -24,14 +24,17 @@ To write a list yourself, put a `.json` file in a `trophy_names` folder inside y
   "title_ids": ["CUSA00000"],
   "trophies": [
     {"id": 0, "name": "Platinum trophy", "grade": "P", "detail": "How to earn it"},
-    {"id": 1, "name": "A secret one", "grade": "B", "detail": "How to earn it", "hidden": true}
+    {"id": 1, "name": "A secret one", "grade": "B", "detail": "How to earn it", "hidden": true},
+    {"id": 2, "name": "A DLC trophy", "grade": "S", "detail": "How to earn it", "dlc": "Name of the DLC"}
   ]
 }
 ```
 
 - `id` starts at 0. "Trophy 1" in the app is `id` 0.
 - `grade` is `P`, `G`, `S` or `B`.
-- The list needs every trophy of the game, no more and no fewer, or it isn't used.
+- `dlc` is only for DLC trophies. They are shown on their own, and the platinum doesn't need them.
+- The list needs every trophy of the game, or it isn't used. It may only have more if they are DLC, which
+  an older version of the game doesn't have yet.
 - The game is found by title ID, or by title if the ID isn't in the list.
 - Write the descriptions in your own words.
 
