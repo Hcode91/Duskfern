@@ -179,7 +179,12 @@ private fun ImageModsBrowser(title: String, mods: ImageMods, exportFolder: File,
         title = title,
         folders = all,
         changed = changed.toSet(),
-        message = if (busy) stringResource(R.string.image_mods_saving) else message,
+        message = when {
+            busy -> stringResource(R.string.image_mods_saving)
+            message != null -> message
+            mods.beforeUpdate -> stringResource(R.string.image_mods_before_update)
+            else -> null
+        },
         active = editing == null && !askRestore,
         thumbnail = { image ->
             val picture by produceState(cache.get(image.path), image.path, version) {

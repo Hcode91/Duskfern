@@ -27,7 +27,13 @@ class GameImage internal constructor(
  * pictures go into a small mod in the "-mods" folder beside the game, which the core and the engine
  * load on top. That mod is also the only record of what was changed.
  */
-class ImageMods private constructor(gameDir: File, private val containers: List<UnrealContainer>, modFolder: File) : AutoCloseable {
+class ImageMods private constructor(
+    gameDir: File,
+    private val containers: List<UnrealContainer>,
+    modFolder: File,
+    /** Whether the pictures are those from before the game's update, whose files cannot be read. */
+    val beforeUpdate: Boolean,
+) : AutoCloseable {
     private val modsRoot = File(gameDir.parentFile, gameDir.name + "-mods")
     private val folder = modFolder
     private var mod: UnrealContainer? = null
@@ -163,18 +169,32 @@ class ImageMods private constructor(gameDir: File, private val containers: List<
         fun open(gameDir: File): ImageMods {
             // An update's files stand in for the game's files of the same name.
             val update = listOf("-UPDATE", "-patch").map { File(gameDir.parentFile, gameDir.name + it) }.firstOrNull { it.isDirectory }
-            val files = LinkedHashMap<String, File>()
+            val files = LinkedHashMap<String, List<File>>()
             for (root in listOfNotNull(gameDir, update)) {
-                for (file in containerFiles(root)) files[file.relativeTo(root).path.lowercase()] = file
+                for (file in containerFiles(root)) {
+                    val path = file.relativeTo(root).path.lowercase()
+                    files[path] = listOf(file) + files[path].orEmpty()
+                }
             }
             if (files.isEmpty()) throw UnsupportedGameException("no Unreal Engine files")
             val patchesLast = files.entries.sortedWith(compareBy({ it.key.endsWith("_p.utoc") }, { it.key }))
             val containers = mutableListOf<UnrealContainer>()
             try {
-                patchesLast.forEach { containers += UnrealContainer(it.value) }
+                var beforeUpdate = false
+                for ((_, versions) in patchesLast) {
+                    // An update made with a later engine may use files this cannot read. That engine
+                    // still accepts pictures in the form the game had them before.
+                    containers += try {
+                        UnrealContainer(versions.first())
+                    } catch (e: UnsupportedGameException) {
+                        if (versions.size == 1) throw e
+                        beforeUpdate = true
+                        UnrealContainer(versions.last())
+                    }
+                }
                 val first = patchesLast.first().key.substringBeforeLast('/')
                 val mods = File(File(gameDir.parentFile, gameDir.name + "-mods"), first)
-                return ImageMods(gameDir, containers, mods)
+                return ImageMods(gameDir, containers, mods, beforeUpdate)
             } catch (e: Exception) {
                 containers.forEach { it.close() }
                 throw e

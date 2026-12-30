@@ -91,6 +91,7 @@
     <string name="image_mods_changed">Changed</string>
     <string name="image_mods_changed_badge">Changed</string>
     <string name="image_mods_choose">Choose a picture to replace.</string>
+    <string name="image_mods_before_update">These are the pictures from before the game\'s update. Choose one to replace.</string>
     <string name="image_mods_nothing_changed">You haven\'t changed any pictures yet.</string>
     <string name="image_mods_saving">Saving…</string>
     <string name="image_mods_pick">Choose a picture</string>
