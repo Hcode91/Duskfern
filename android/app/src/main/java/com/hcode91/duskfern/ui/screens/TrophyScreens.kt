@@ -166,8 +166,10 @@ private fun Progress(game: TrophyGame) {
 
 /** Every trophy of one game, earned and locked. [active] is false while another screen is on top. */
 @Composable
-fun TrophyListScreen(game: TrophyGame, hasKey: Boolean, onAddNames: () -> Unit, onClose: () -> Unit, active: Boolean = true) {
+fun TrophyListScreen(game: TrophyGame, hasKey: Boolean, onAddNames: () -> Unit, onPlatinum: () -> Unit, onClose: () -> Unit, active: Boolean = true) {
     val needsList = game.sets.any { it.needsList }
+    val hasAdded = game.sets.any { it.addedPlatinum != null }
+    val platinum = hasAdded || game.platinumSet != null
     // The game's own trophies come first, then those of each DLC under its name.
     val sections = remember(game) { game.sets.flatMap { set -> set.trophies.groupBy { it.dlc }.toList().sortedBy { it.first.isNotEmpty() } } }
     val trophies = remember(sections) { sections.flatMap { it.second } }
@@ -192,6 +194,7 @@ fun TrophyListScreen(game: TrophyGame, hasKey: Boolean, onAddNames: () -> Unit, 
             NavKey.Up -> focused = move(focused, -1)
             NavKey.Down -> focused = move(focused, 1)
             NavKey.Secondary -> if (needsList) onAddNames()
+            NavKey.TabRight -> if (platinum) onPlatinum()
             NavKey.Back, NavKey.Menu -> onClose()
             else -> Unit
         }
@@ -211,6 +214,11 @@ fun TrophyListScreen(game: TrophyGame, hasKey: Boolean, onAddNames: () -> Unit, 
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f).offset(x = (-14).dp)) { ScreenHeader(game.title, onBack = onClose) }
+            if (platinum) {
+                TextButton(onClick = onPlatinum) {
+                    Text("R1  " + stringResource(if (hasAdded) R.string.platinum_change else R.string.platinum_add))
+                }
+            }
             if (needsList) {
                 TextButton(onClick = onAddNames) {
                     Text("Ⓨ  " + stringResource(if (game.sets.any { it.unnamed }) R.string.trophy_names_add else R.string.trophy_names_change))

@@ -116,8 +116,8 @@ fun HomeScreen(
         resumed++
         onPauseOrDispose { }
     }
-    var trophyNamesSaved by remember { mutableIntStateOf(0) }
-    val playedGames by produceState<List<TrophyGame>?>(null, resumed, settings.coreOptionsVersion, trophyNamesSaved) {
+    var trophiesChanged by remember { mutableIntStateOf(0) }
+    val playedGames by produceState<List<TrophyGame>?>(null, resumed, settings.coreOptionsVersion, trophiesChanged) {
         val language = settings.coreOption(CoreOption.Language)
             .let { if (it == AUTO_LANGUAGE) deviceConsoleLanguage() else it }.toInt()
         value = withContext(Dispatchers.IO) { Trophies(context.filesDir, TrophyNames.of(context)).games(language) }
@@ -126,6 +126,7 @@ fun HomeScreen(
     var trophiesOf by remember { mutableStateOf<String?>(null) }
     val openTrophies = playedGames?.firstOrNull { it.titleId == trophiesOf }
     var addingNames by remember { mutableStateOf(false) }
+    var editingPlatinum by remember { mutableStateOf(false) }
 
     // The home row starts with the games played last; the library is by name.
     val recent = remember(games.toList(), playedGames) {
@@ -322,14 +323,23 @@ fun HomeScreen(
         openTrophies?.let { game ->
             val hasKey = remember(game) { Trophies(context.filesDir).hasKey }
             TrophyListScreen(
-                game, hasKey, onAddNames = { addingNames = true }, onClose = { trophiesOf = null }, active = !addingNames,
+                game, hasKey, onAddNames = { addingNames = true }, onPlatinum = { editingPlatinum = true },
+                onClose = { trophiesOf = null }, active = !addingNames && !editingPlatinum,
             )
+            val platinumSet = game.platinumSet
+            if (editingPlatinum && platinumSet != null) {
+                PlatinumScreen(
+                    game, platinumSet,
+                    onSaved = { editingPlatinum = false; trophiesChanged++ },
+                    onClose = { editingPlatinum = false },
+                )
+            }
             // One set at a time; the ones without names come first.
             val set = game.sets.filter { it.needsList }.maxByOrNull { it.unnamed }
             if (addingNames && set != null) {
                 TrophyNamesScreen(
                     game, set, java.io.File(settings.libraryPath),
-                    onSaved = { addingNames = false; trophyNamesSaved++ },
+                    onSaved = { addingNames = false; trophiesChanged++ },
                     onClose = { addingNames = false },
                 )
             }

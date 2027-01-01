@@ -4,6 +4,7 @@
 package com.hcode91.duskfern
 
 import java.io.File
+import java.io.IOException
 import javax.xml.parsers.DocumentBuilderFactory
 import org.json.JSONArray
 import org.json.JSONObject
@@ -30,6 +31,8 @@ data class Trophy(
     val iconPath: String?,
     /** The DLC it belongs to, or empty for the game's own trophies. */
     val dlc: String = "",
+    /** A platinum the player added in Duskfern; the game doesn't know it. */
+    val added: Boolean = false,
 )
 
 /** One game's trophies ([npId], e.g. NPWR12345_00) with this player's progress. */
@@ -41,7 +44,13 @@ data class TrophySet(
     val unnamed: Boolean,
     /** Names can't be read from the game itself, so they come from a list if there is one. */
     val needsList: Boolean,
-)
+) {
+    /** The trophies that are in the game, without a platinum added by the player. */
+    val own get() = trophies.filter { !it.added }
+    val addedPlatinum get() = trophies.firstOrNull { it.added }
+    /** Only when every grade is known, as the game may have a platinum otherwise. */
+    val canAddPlatinum get() = trophies.isNotEmpty() && trophies.none { it.grade == TrophyGrade.Platinum || it.grade == TrophyGrade.Unknown }
+}
 
 /** A game that has been started in the app, for the Trophies tab. */
 data class TrophyGame(
@@ -53,6 +62,8 @@ data class TrophyGame(
 ) {
     val total get() = sets.sumOf { it.trophies.size }
     val earned get() = sets.sumOf { set -> set.trophies.count { it.earnedAt != null } }
+    /** The set whose added platinum can be changed, or that can get one. */
+    val platinumSet get() = sets.firstOrNull { it.addedPlatinum != null } ?: sets.firstOrNull { it.canAddPlatinum }
 }
 
 /**
@@ -63,6 +74,7 @@ class Trophies(filesDir: File, private val names: TrophyNames = TrophyNames.None
     private val coreDir = File(filesDir, "ps4/home/.local/share/shadPS4")
     private val startedDir = File(filesDir, "ps4/started")
     private val listsDir = File(coreDir, "trophy_lists")
+    private val platinumDir = File(filesDir, "ps4/platinums")
     private val keysFile = File(coreDir, "keys.json")
 
     /**
@@ -145,6 +157,46 @@ class Trophies(filesDir: File, private val names: TrophyNames = TrophyNames.None
                     dlc = entry?.dlc ?: node.getAttribute("gid").toIntOrNull()?.let { ownGroups[it] }.orEmpty(),
                 )
             }.sortedBy { it.id },
+        ).let { set -> if (set.canAddPlatinum) readPlatinum(npId, set.trophies)?.let { set.copy(trophies = listOf(it) + set.trophies) } ?: set else set }
+    }.getOrNull()
+
+    /**
+     * Adds a platinum to a set without one, or changes the one added before. It is kept apart from the
+     * game's trophies and is earned with the last of them, not counting DLC. [picture] is a PNG file's
+     * contents, or null to keep the picture as it is.
+     */
+    fun addPlatinum(npId: String, name: String, detail: String, picture: ByteArray?) {
+        if (!platinumDir.isDirectory && !platinumDir.mkdirs()) throw IOException("${platinumDir.path} can't be created")
+        val before = platinumPicture(npId)
+        // A new name each time, as pictures are remembered by their path.
+        val file = if (picture != null) File(platinumDir, "$npId-${System.currentTimeMillis()}.png").apply { writeBytes(picture) } else before
+        val json = JSONObject().put("name", name).put("detail", detail).put("picture", file?.name.orEmpty())
+        if (!writeAtomically(File(platinumDir, "$npId.json"), json.toString())) throw IOException("${platinumDir.path} can't be written")
+        if (before != null && before != file) before.delete()
+    }
+
+    fun removePlatinum(npId: String) {
+        val picture = platinumPicture(npId)
+        File(platinumDir, "$npId.json").delete()
+        picture?.delete()
+    }
+
+    private fun platinumPicture(npId: String): File? = runCatching {
+        File(platinumDir, JSONObject(File(platinumDir, "$npId.json").readText()).getString("picture")).takeIf { it.isFile }
+    }.getOrNull()
+
+    private fun readPlatinum(npId: String, trophies: List<Trophy>): Trophy? = runCatching {
+        val json = JSONObject(File(platinumDir, "$npId.json").readText())
+        val needed = trophies.filter { it.dlc.isEmpty() }
+        Trophy(
+            id = ADDED_PLATINUM,
+            name = json.getString("name"),
+            detail = json.getString("detail"),
+            grade = TrophyGrade.Platinum,
+            hidden = false,
+            earnedAt = if (needed.isNotEmpty() && needed.all { it.earnedAt != null }) needed.maxOf { it.earnedAt ?: 0L } else null,
+            iconPath = platinumPicture(npId)?.path,
+            added = true,
         )
     }.getOrNull()
 
@@ -168,6 +220,8 @@ class Trophies(filesDir: File, private val names: TrophyNames = TrophyNames.None
 
     companion object {
         private const val USER_ID = 1000
+        /** Before the game's own trophies, which count from 0. */
+        private const val ADDED_PLATINUM = -1
         private val NP_ID = Regex("NPWR\\d{5}_\\d{2}")
         private val EVENT = Regex("""DUSKFERN_TROPHY np=(\S+) id=(\d+) platinum=(-?\d+)""")
 
@@ -178,6 +232,12 @@ class Trophies(filesDir: File, private val names: TrophyNames = TrophyNames.None
         fun parseEvent(line: String): Pair<String, List<Int>>? {
             val (np, id, platinum) = EVENT.find(line)?.destructured ?: return null
             return np to listOf(id.toInt(), platinum.toInt()).filter { it >= 0 }.distinct()
+        }
+
+        /** The trophies to show when [ids] were just earned, with an added platinum if they completed it. */
+        fun justEarned(set: TrophySet, ids: List<Int>): List<Trophy> {
+            val earned = ids.mapNotNull { id -> set.trophies.firstOrNull { it.id == id } }
+            return earned + listOfNotNull(set.addedPlatinum?.takeIf { it.earnedAt != null && earned.any { trophy -> trophy.dlc.isEmpty() } })
         }
 
         private val Element.id get() = getAttribute("id").toInt()

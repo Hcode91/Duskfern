@@ -70,12 +70,12 @@ fun TrophyNamesScreen(game: TrophyGame, set: TrophySet, library: File, onSaved: 
         message = null
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching(page).getOrNull() }
-            if (result != null && result.fits(set.trophies.map { it.id }.toSet())) {
+            if (result != null && result.fits(set.own.map { it.id }.toSet())) {
                 // With the names of DLC that an update may bring later.
                 found = Found(result.entries, result.numbered)
             } else {
                 message = if (result == null) context.getString(R.string.trophy_names_not_found)
-                else context.getString(R.string.trophy_names_other_game, result.entries.size, set.trophies.size)
+                else context.getString(R.string.trophy_names_other_game, result.entries.size, set.own.size)
             }
         }
     }
@@ -97,7 +97,7 @@ fun TrophyNamesScreen(game: TrophyGame, set: TrophySet, library: File, onSaved: 
     }
 
     fun save(names: Found) {
-        val hidden = set.trophies.filter { it.hidden }.map { it.id }.toSet()
+        val hidden = set.own.filter { it.hidden }.map { it.id }.toSet()
         val entries = names.entries.mapValues { (id, entry) -> TrophyNames.Entry(entry.name, entry.detail, entry.grade, id in hidden, entry.dlc) }
         scope.launch {
             withContext(Dispatchers.IO) { runCatching { TrophyNames.save(library, game.titleId, game.title, set.npId, entries) } }
@@ -109,7 +109,7 @@ fun TrophyNamesScreen(game: TrophyGame, set: TrophySet, library: File, onSaved: 
     val names = found
     TrophyNamesView(
         title = game.title,
-        trophies = names?.let { set.trophies.map { trophy -> trophy.named(names.entries.getValue(trophy.id)) } },
+        trophies = names?.let { set.own.map { trophy -> trophy.named(names.entries.getValue(trophy.id)) } },
         message = message ?: names?.let {
             stringResource(if (it.numbered) R.string.trophy_names_check else R.string.trophy_names_check_order) +
                 if (it.entries.values.any { entry -> entry.grade == TrophyGrade.Unknown }) " " + stringResource(R.string.trophy_names_no_grades) else ""

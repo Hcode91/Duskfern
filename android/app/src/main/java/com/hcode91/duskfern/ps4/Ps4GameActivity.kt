@@ -119,6 +119,7 @@ class Ps4GameActivity : PadActivity() {
     private var lastError: String? = null
     /** Trophies earned and not shown yet. */
     private val earnedTrophies = mutableStateListOf<Trophy>()
+    private var platinumShown = false
     private lateinit var logFile: File
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -184,8 +185,12 @@ class Ps4GameActivity : PadActivity() {
 
             override fun onTrophies(npId: String, ids: List<Int>) {
                 val set = trophies.load(npId, language, titleId, titleName) ?: return
-                val earned = ids.mapNotNull { id -> set.trophies.firstOrNull { it.id == id } }
-                runOnUiThread { earnedTrophies += earned }
+                val earned = Trophies.justEarned(set, ids)
+                runOnUiThread {
+                    // Two trophies at once can both find the added platinum earned.
+                    earnedTrophies += earned.filter { !it.added || !platinumShown }
+                    if (earned.any { it.added }) platinumShown = true
+                }
             }
 
             override fun onExited(exitCode: Int) {

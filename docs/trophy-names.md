@@ -39,3 +39,9 @@ To write a list yourself, put a `.json` file in a `trophy_names` folder inside y
 - Write the descriptions in your own words.
 
 If you have added a trophy key, the game's own names are used.
+
+## A platinum for games without one
+
+Once a game's grades are known and none of them is a platinum, **Add platinum** in its trophy list adds
+one with a name and picture of your choice. It exists only in Duskfern: the game's own trophies aren't
+changed. It is earned when all the others are, not counting DLC, and can be changed or removed.
